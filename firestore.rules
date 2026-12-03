@@ -1,0 +1,419 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Primitive Helpers (Phase 3)
+    // ------------------------------------------------------------------
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function hasVerifiedEmail() {
+      return isSignedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email_verified == true;
+    }
+
+    function emailDocId() {
+      return request.auth.token.email.lower().replace('[^a-z0-9_\\-]', '_');
+    }
+
+    function isBootstrappedAdmin() {
+      return hasVerifiedEmail()
+        && request.auth.token.email.lower() == 'ddulcec@gmail.com';
+    }
+
+    function profPath() {
+      return /databases/$(database)/documents/professors/$(emailDocId());
+    }
+
+    function hasProfDoc() {
+      return hasVerifiedEmail()
+        && exists(profPath())
+        && get(profPath()).data.email == request.auth.token.email.lower()
+        && get(profPath()).data.active == true;
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin()
+        || (hasProfDoc() && get(profPath()).data.role == 'admin');
+    }
+
+    function isTeacher() {
+      return isAdmin()
+        || (hasProfDoc() && get(profPath()).data.role == 'teacher');
+    }
+
+    function isStaff() {
+      return isTeacher()
+        || (hasProfDoc() && get(profPath()).data.role == 'auditor');
+    }
+
+    function isValidMonth(m) {
+      return m in ['janeiro', 'fevereiro', 'marco', 'abril', 'maio', 'junho'];
+    }
+
+    function isValidStringList(arr, maxLen) {
+      return arr is list
+        && arr.size() <= maxLen
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 200));
+    }
+
+    // ------------------------------------------------------------------
+    // Validation Blueprints (Phase 2 / Eight Pillars)
+    // ------------------------------------------------------------------
+
+    function isValidProfessor(data, profId) {
+      return data.keys().hasAll(['id', 'email', 'username', 'displayName', 'role', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'email', 'username', 'displayName', 'role', 'active', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == profId && isValidId(data.id)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 128
+        && data.email.matches('^[a-zA-Z0-9._%+\\-]+@[a-zA-Z0-9.\\-]+\\.[a-zA-Z]{2,}$')
+        && data.username is string && data.username.size() <= 64
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.role in ['admin', 'teacher', 'auditor']
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInterventionField(data, fieldId) {
+      return data.keys().hasAll(['id', 'label', 'fieldType', 'options', 'placeholder', 'required', 'sortOrder', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'label', 'fieldType', 'options', 'placeholder', 'required', 'sortOrder', 'active', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == fieldId && isValidId(data.id)
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 100
+        && data.fieldType in ['text', 'textarea', 'select', 'checkbox']
+        && isValidStringList(data.options, 30)
+        && data.placeholder is string && data.placeholder.size() <= 120
+        && data.required is bool
+        && data.sortOrder is number
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudent(data, studentId) {
+      return data.keys().hasAll(['id', 'name', 'turma', 'age', 'schoolYear', 'profile', 'customInterventionFields', 'startDate', 'observations', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'turma', 'age', 'schoolYear', 'profile', 'customInterventionFields', 'startDate', 'observations', 'active', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == studentId && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.turma is string && data.turma.size() <= 40
+        && data.age is number && data.age >= 4 && data.age <= 18
+        && data.schoolYear in ['1.º ano', '2.º ano', '3.º ano', '4.º ano']
+        && data.profile in ['perfil1', 'perfil2', 'perfil3']
+        && data.customInterventionFields is map && data.customInterventionFields.size() <= 40
+        && data.startDate is string && data.startDate.size() <= 20
+        && data.observations is string && data.observations.size() <= 2000
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPlan(data, studentId) {
+      return data.keys().hasAll(['studentId', 'priorityCompetencies', 'difficultyLevel', 'activityIds', 'objectives', 'frequency', 'strategies', 'notes', 'updatedAt'])
+        && data.keys().hasOnly(['studentId', 'priorityCompetencies', 'difficultyLevel', 'activityIds', 'objectives', 'frequency', 'strategies', 'notes', 'updatedAt'])
+        && data.studentId is string && data.studentId == studentId && isValidId(data.studentId)
+        && isValidStringList(data.priorityCompetencies, 15)
+        && data.difficultyLevel in [1, 2, 3]
+        && isValidStringList(data.activityIds, 200)
+        && isValidStringList(data.objectives, 30)
+        && data.frequency is string && data.frequency.size() <= 200
+        && data.strategies is string && data.strategies.size() <= 2000
+        && data.notes is string && data.notes.size() <= 2000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAssessment(data, studentId) {
+      return data.keys().hasAll(['studentId', 'date', 'ratings', 'notes', 'updatedAt'])
+        && data.keys().hasOnly(['studentId', 'date', 'ratings', 'notes', 'updatedAt'])
+        && data.studentId is string && data.studentId == studentId && isValidId(data.studentId)
+        && data.date is string && data.date.size() <= 20
+        && data.ratings is map && data.ratings.size() <= 15
+        && data.notes is string && data.notes.size() <= 2000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSession(data, sessionId) {
+      return data.keys().hasAll(['id', 'studentId', 'date', 'activityIds', 'otherActivities', 'competencies', 'summary', 'supportLevel', 'autonomyDegree', 'teacherNotes', 'nextPriorities', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'studentId', 'date', 'activityIds', 'otherActivities', 'competencies', 'summary', 'supportLevel', 'autonomyDegree', 'teacherNotes', 'nextPriorities', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == sessionId && isValidId(data.id)
+        && data.studentId is string && isValidId(data.studentId)
+        && data.date is string && data.date.size() <= 20
+        && isValidStringList(data.activityIds, 100)
+        && data.otherActivities is string && data.otherActivities.size() <= 500
+        && isValidStringList(data.competencies, 15)
+        && data.summary is string && data.summary.size() <= 3000
+        && data.supportLevel in ['Apoio total', 'Apoio moderado', 'Apoio mínimo', 'Autónomo']
+        && data.autonomyDegree in ['Inicial', 'Progressiva', 'Consolidada']
+        && data.teacherNotes is string && data.teacherNotes.size() <= 2000
+        && data.nextPriorities is string && data.nextPriorities.size() <= 1000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReport(data, studentId) {
+      return data.keys().hasAll(['studentId', 'strategies', 'continuity', 'updatedAt'])
+        && data.keys().hasOnly(['studentId', 'strategies', 'continuity', 'updatedAt'])
+        && data.studentId is string && data.studentId == studentId && isValidId(data.studentId)
+        && data.strategies is string && data.strategies.size() <= 3000
+        && data.continuity is string && data.continuity.size() <= 3000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidActivity(data, activityId) {
+      return data.keys().hasAll(['id', 'title', 'month', 'competency', 'pedagogicalObjective', 'simpleInstruction', 'demonstrationExample', 'type', 'levels', 'published', 'sortOrder', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'number', 'title', 'gameTitle', 'month', 'competency', 'curriculumArea', 'pedagogicalObjective', 'simpleInstruction', 'demonstrationExample', 'type', 'levels', 'published', 'sortOrder', 'updatedAt'])
+        && data.id is string && data.id == activityId && isValidId(data.id)
+        && (!('number' in data) || data.number is number)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && (!('gameTitle' in data) || (data.gameTitle is string && data.gameTitle.size() <= 200))
+        && isValidMonth(data.month)
+        && data.competency is string && data.competency.size() >= 1 && data.competency.size() <= 60
+        && (!('curriculumArea' in data) || (data.curriculumArea is string && data.curriculumArea.size() <= 60))
+        && data.pedagogicalObjective is string && data.pedagogicalObjective.size() <= 1000
+        && data.simpleInstruction is string && data.simpleInstruction.size() <= 1000
+        && data.demonstrationExample is string && data.demonstrationExample.size() <= 1000
+        && data.type in ['multiple_choice', 'true_false', 'word_order', 'sequence_order', 'fill_blank', 'matching', 'guided_reading', 'guided_writing']
+        && data.levels is map
+        && data.levels.keys().hasAll(['1', '2', '3'])
+        && data.levels.keys().hasOnly(['1', '2', '3'])
+        && data.levels['1'] is list && data.levels['1'].size() <= 50
+        && data.levels['2'] is list && data.levels['2'].size() <= 50
+        && data.levels['3'] is list && data.levels['3'].size() <= 50
+        && data.published is bool
+        && data.sortOrder is number
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidResult(data, resultId) {
+      return data.keys().hasAll(['id', 'studentId', 'activityId', 'activityTitle', 'month', 'competency', 'difficultyLevel', 'date', 'attempts', 'correctCount', 'totalCount', 'hintsUsed', 'autonomyDegree', 'createdAt'])
+        && data.keys().hasOnly(['id', 'studentId', 'activityId', 'activityTitle', 'month', 'competency', 'difficultyLevel', 'date', 'attempts', 'correctCount', 'totalCount', 'hintsUsed', 'autonomyDegree', 'notes', 'createdAt'])
+        && data.id is string && data.id == resultId && isValidId(data.id)
+        && data.studentId is string && isValidId(data.studentId)
+        && data.activityId is string && data.activityId.size() >= 1 && data.activityId.size() <= 128
+        && data.activityTitle is string && data.activityTitle.size() >= 1 && data.activityTitle.size() <= 200
+        && isValidMonth(data.month)
+        && data.competency is string && data.competency.size() >= 1 && data.competency.size() <= 60
+        && data.difficultyLevel in [1, 2, 3]
+        && data.date is string && data.date.size() <= 40
+        && data.attempts is number && data.attempts >= 0 && data.attempts <= 500
+        && data.correctCount is number && data.correctCount >= 0 && data.correctCount <= 500
+        && data.totalCount is number && data.totalCount >= 0 && data.totalCount <= 500
+        && data.hintsUsed is number && data.hintsUsed >= 0 && data.hintsUsed <= 500
+        && data.autonomyDegree in ['Com apoio total', 'Com apoio parcial', 'Autónomo']
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 2000))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidGlossaryEntry(data, entryId) {
+      return data.keys().hasAll(['id', 'studentId', 'word', 'meaning', 'example', 'dateAdded', 'createdAt'])
+        && data.keys().hasOnly(['id', 'studentId', 'word', 'meaning', 'example', 'dateAdded', 'createdAt'])
+        && data.id is string && data.id == entryId && isValidId(data.id)
+        && data.studentId is string && isValidId(data.studentId)
+        && data.word is string && data.word.size() >= 1 && data.word.size() <= 100
+        && data.meaning is string && data.meaning.size() <= 500
+        && data.example is string && data.example.size() <= 500
+        && data.dateAdded is string && data.dateAdded.size() <= 20
+        && data.createdAt is timestamp;
+    }
+
+    // ------------------------------------------------------------------
+    // Collection Rules
+    // ------------------------------------------------------------------
+
+    // Professors (PII: emails restricted to admin and self)
+    match /professors/{profId} {
+      allow get: if isValidId(profId) && (
+        isAdmin() ||
+        (hasVerifiedEmail() && resource != null && existing().email == request.auth.token.email.lower())
+      );
+      allow list: if isAdmin() || (
+        hasVerifiedEmail() && resource.data.email == request.auth.token.email.lower()
+      );
+      allow create: if isValidId(profId)
+        && isValidProfessor(incoming(), profId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isValidId(profId)
+        && isValidProfessor(incoming(), profId)
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['username', 'displayName', 'role', 'active', 'updatedAt']);
+      allow delete: if isValidId(profId)
+        && isAdmin()
+        && existing().email != 'ddulcec@gmail.com';
+    }
+
+    // Custom fields for students' intervention profile (Admin Dulce only for writes)
+    match /interventionFields/{fieldId} {
+      allow get: if isValidId(fieldId) && ((resource != null && existing().active == true) || isStaff());
+      allow list: if resource.data.active == true || isStaff();
+      allow create: if isValidId(fieldId)
+        && isValidInterventionField(incoming(), fieldId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isValidId(fieldId)
+        && isValidInterventionField(incoming(), fieldId)
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'fieldType', 'options', 'placeholder', 'required', 'sortOrder', 'active', 'updatedAt']);
+      allow delete: if isValidId(fieldId) && isAdmin();
+    }
+
+    // Students: Teachers & Admin can create/update; ONLY Admin can delete!
+    match /students/{studentId} {
+      allow get: if isValidId(studentId) && ((resource != null && existing().active == true) || isStaff());
+      allow list: if resource.data.active == true;
+      allow create: if isValidId(studentId)
+        && isValidStudent(incoming(), studentId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isTeacher();
+      allow update: if isValidId(studentId)
+        && isValidStudent(incoming(), studentId)
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isTeacher()
+        && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'turma', 'age', 'schoolYear', 'profile', 'customInterventionFields', 'startDate', 'observations', 'updatedAt'])
+        );
+      allow delete: if isValidId(studentId) && isAdmin();
+    }
+
+    // Individual Plans (1:1 keyed by studentId)
+    match /plans/{studentId} {
+      allow get: if isValidId(studentId) && (resource == null || existing().studentId == studentId);
+      allow list: if false;
+      allow create: if isValidId(studentId)
+        && isValidPlan(incoming(), studentId)
+        && incoming().updatedAt == request.time
+        && isTeacher()
+        && exists(/databases/$(database)/documents/students/$(studentId));
+      allow update: if isValidId(studentId)
+        && isValidPlan(incoming(), studentId)
+        && incoming().updatedAt == request.time
+        && isTeacher()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['priorityCompetencies', 'difficultyLevel', 'activityIds', 'objectives', 'frequency', 'strategies', 'notes', 'updatedAt']);
+      allow delete: if isValidId(studentId) && isAdmin();
+    }
+
+    // Initial Assessments (Staff only, 1:1 keyed by studentId)
+    match /assessments/{studentId} {
+      allow get: if isValidId(studentId) && isStaff();
+      allow list: if false;
+      allow create: if isValidId(studentId)
+        && isValidAssessment(incoming(), studentId)
+        && incoming().updatedAt == request.time
+        && isTeacher()
+        && exists(/databases/$(database)/documents/students/$(studentId));
+      allow update: if isValidId(studentId)
+        && isValidAssessment(incoming(), studentId)
+        && incoming().updatedAt == request.time
+        && isTeacher()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['date', 'ratings', 'notes', 'updatedAt']);
+      allow delete: if isValidId(studentId) && isAdmin();
+    }
+
+    // Session Records (Staff only)
+    match /sessions/{sessionId} {
+      allow get: if isValidId(sessionId) && isStaff();
+      allow list: if isStaff() && resource.data.studentId is string;
+      allow create: if isValidId(sessionId)
+        && isValidSession(incoming(), sessionId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isTeacher()
+        && exists(/databases/$(database)/documents/students/$(incoming().studentId));
+      allow update: if isValidId(sessionId)
+        && isValidSession(incoming(), sessionId)
+        && incoming().createdAt == existing().createdAt
+        && incoming().studentId == existing().studentId
+        && incoming().updatedAt == request.time
+        && isTeacher()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['date', 'activityIds', 'otherActivities', 'competencies', 'summary', 'supportLevel', 'autonomyDegree', 'teacherNotes', 'nextPriorities', 'updatedAt']);
+      allow delete: if isValidId(sessionId) && isTeacher();
+    }
+
+    // Final Reports (Staff only, 1:1 keyed by studentId)
+    match /reports/{studentId} {
+      allow get: if isValidId(studentId) && isStaff();
+      allow list: if false;
+      allow create: if isValidId(studentId)
+        && isValidReport(incoming(), studentId)
+        && incoming().updatedAt == request.time
+        && isTeacher()
+        && exists(/databases/$(database)/documents/students/$(studentId));
+      allow update: if isValidId(studentId)
+        && isValidReport(incoming(), studentId)
+        && incoming().updatedAt == request.time
+        && isTeacher()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['strategies', 'continuity', 'updatedAt']);
+      allow delete: if isValidId(studentId) && isAdmin();
+    }
+
+    // Pedagogical Activities / Exercises (Teachers & Admin can create/edit/delete)
+    match /activities/{activityId} {
+      allow get: if isValidId(activityId) && ((resource != null && existing().published == true) || isStaff());
+      allow list: if resource.data.published == true || isStaff();
+      allow create: if isValidId(activityId)
+        && isValidActivity(incoming(), activityId)
+        && incoming().updatedAt == request.time
+        && isTeacher();
+      allow update: if isValidId(activityId)
+        && isValidActivity(incoming(), activityId)
+        && incoming().updatedAt == request.time
+        && isTeacher()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['number', 'title', 'gameTitle', 'month', 'competency', 'curriculumArea', 'pedagogicalObjective', 'simpleInstruction', 'demonstrationExample', 'type', 'levels', 'published', 'sortOrder', 'updatedAt']);
+      allow delete: if isValidId(activityId) && isTeacher();
+    }
+
+    // Activity Results (Students create; Admin deletes)
+    match /results/{resultId} {
+      allow get: if isValidId(resultId) && existing().studentId is string;
+      allow list: if resource.data.studentId is string;
+      allow create: if isValidId(resultId)
+        && isValidResult(incoming(), resultId)
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/students/$(incoming().studentId));
+      allow update: if false;
+      allow delete: if isValidId(resultId) && isAdmin();
+    }
+
+    // Glossary Entries (Students create; Teachers/Admin delete)
+    match /glossary/{entryId} {
+      allow get: if isValidId(entryId) && existing().studentId is string;
+      allow list: if resource.data.studentId is string;
+      allow create: if isValidId(entryId)
+        && isValidGlossaryEntry(incoming(), entryId)
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/students/$(incoming().studentId));
+      allow update: if false;
+      allow delete: if isValidId(entryId) && isTeacher();
+    }
+  }
+}

@@ -56,15 +56,31 @@ export interface GlossaryEntry {
 
 export type SchoolYear = '1.º ano' | '2.º ano' | '3.º ano' | '4.º ano';
 
+export type InterventionFieldType = 'text' | 'textarea' | 'select' | 'checkbox';
+
+export interface InterventionFieldDefinition {
+  id: string;
+  label: string;
+  fieldType: InterventionFieldType;
+  options: string[];
+  placeholder: string;
+  required: boolean;
+  sortOrder: number;
+  active: boolean;
+}
+
 /** Identity of a student. What they work on lives in their IndividualPlan. */
 export interface StudentProfile {
   id: string;
   name: string;
+  turma: string;
   age: number;
   schoolYear: SchoolYear;
   profile: InterventionProfile;
+  customInterventionFields?: Record<string, string | boolean>;
   startDate: string;
   observations: string;
+  active?: boolean;
 }
 
 export interface ActivityResult {
@@ -130,16 +146,17 @@ export interface SessionRecord {
   nextPriorities: string;
 }
 
-/** The teacher's own text for the end-of-year report. */
-/** teacher: can change everything; auditor: sees the teacher area, read-only. */
-export type ProfessorRole = 'teacher' | 'auditor';
+/** admin: Dulce (all rights + professors + custom fields + delete students); teacher: exercises + insert/edit students; auditor: read-only. */
+export type ProfessorRole = 'admin' | 'teacher' | 'auditor';
 
-/** Someone allowed into the teacher area (the "professors" table). */
+/** Someone allowed into the teacher area (the "professors" collection). */
 export interface Professor {
   id: string;
+  email: string;
   username: string;
   displayName: string;
   role: ProfessorRole;
+  active: boolean;
 }
 
 export interface FinalReport {

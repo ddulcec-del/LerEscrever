@@ -1,0 +1,525 @@
+{
+  "entities": {
+    "Professor": {
+      "title": "Professor",
+      "description": "Authorized staff account (administrator, teacher, or read-only auditor) for the Teacher Area.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9._%+\\-]+@[a-zA-Z0-9.\\-]+\\.[a-zA-Z]{2,}$"
+        },
+        "username": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "teacher", "auditor"]
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "email", "username", "displayName", "role", "active", "createdAt", "updatedAt"]
+    },
+    "InterventionFieldDefinition": {
+      "title": "InterventionFieldDefinition",
+      "description": "Custom field created by the administrator Dulce for students' intervention profile.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "fieldType": {
+          "type": "string",
+          "enum": ["text", "textarea", "select", "checkbox"]
+        },
+        "options": {
+          "type": "array",
+          "description": "Allowed options when fieldType is select (max 30)."
+        },
+        "placeholder": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "sortOrder": {
+          "type": "number"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "label", "fieldType", "options", "placeholder", "required", "sortOrder", "active", "createdAt", "updatedAt"]
+    },
+    "StudentProfile": {
+      "title": "StudentProfile",
+      "description": "Student profile including name, class (turma), age, school year, intervention profile, and custom fields.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "turma": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "age": {
+          "type": "number"
+        },
+        "schoolYear": {
+          "type": "string",
+          "enum": ["1.º ano", "2.º ano", "3.º ano", "4.º ano"]
+        },
+        "profile": {
+          "type": "string",
+          "enum": ["perfil1", "perfil2", "perfil3"]
+        },
+        "customInterventionFields": {
+          "type": "object",
+          "description": "Map of custom intervention field IDs to string or boolean values."
+        },
+        "startDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "observations": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "name", "turma", "age", "schoolYear", "profile", "customInterventionFields", "startDate", "observations", "active", "createdAt", "updatedAt"]
+    },
+    "IndividualPlan": {
+      "title": "IndividualPlan",
+      "description": "Individual intervention plan for a student.",
+      "type": "object",
+      "properties": {
+        "studentId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "priorityCompetencies": {
+          "type": "array"
+        },
+        "difficultyLevel": {
+          "type": "number"
+        },
+        "activityIds": {
+          "type": "array"
+        },
+        "objectives": {
+          "type": "array"
+        },
+        "frequency": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "strategies": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["studentId", "priorityCompetencies", "difficultyLevel", "activityIds", "objectives", "frequency", "strategies", "notes", "updatedAt"]
+    },
+    "InitialAssessment": {
+      "title": "InitialAssessment",
+      "description": "Initial competency assessment for a student.",
+      "type": "object",
+      "properties": {
+        "studentId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "ratings": {
+          "type": "object"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["studentId", "date", "ratings", "notes", "updatedAt"]
+    },
+    "SessionRecord": {
+      "title": "SessionRecord",
+      "description": "Lesson summary recorded by a teacher for a student session.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "activityIds": {
+          "type": "array"
+        },
+        "otherActivities": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "competencies": {
+          "type": "array"
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 3000
+        },
+        "supportLevel": {
+          "type": "string",
+          "enum": ["Apoio total", "Apoio moderado", "Apoio mínimo", "Autónomo"]
+        },
+        "autonomyDegree": {
+          "type": "string",
+          "enum": ["Inicial", "Progressiva", "Consolidada"]
+        },
+        "teacherNotes": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "nextPriorities": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "studentId", "date", "activityIds", "otherActivities", "competencies", "summary", "supportLevel", "autonomyDegree", "teacherNotes", "nextPriorities", "createdAt", "updatedAt"]
+    },
+    "FinalReport": {
+      "title": "FinalReport",
+      "description": "End-of-year pedagogical report for a student.",
+      "type": "object",
+      "properties": {
+        "studentId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "strategies": {
+          "type": "string",
+          "maxLength": 3000
+        },
+        "continuity": {
+          "type": "string",
+          "maxLength": 3000
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["studentId", "strategies", "continuity", "updatedAt"]
+    },
+    "PedagogicalActivity": {
+      "title": "PedagogicalActivity",
+      "description": "Interactive pedagogical exercise or game across 3 difficulty levels.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "number": {
+          "type": "number"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "gameTitle": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "month": {
+          "type": "string",
+          "enum": ["janeiro", "fevereiro", "marco", "abril", "maio", "junho"]
+        },
+        "competency": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "curriculumArea": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "pedagogicalObjective": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "simpleInstruction": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "demonstrationExample": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "multiple_choice",
+            "true_false",
+            "word_order",
+            "sequence_order",
+            "fill_blank",
+            "matching",
+            "guided_reading",
+            "guided_writing"
+          ]
+        },
+        "levels": {
+          "type": "object"
+        },
+        "published": {
+          "type": "boolean"
+        },
+        "sortOrder": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "title", "month", "competency", "pedagogicalObjective", "simpleInstruction", "demonstrationExample", "type", "levels", "published", "sortOrder", "updatedAt"]
+    },
+    "ActivityResult": {
+      "title": "ActivityResult",
+      "description": "Recorded completion result of an activity by a student.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "activityId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "activityTitle": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "month": {
+          "type": "string",
+          "enum": ["janeiro", "fevereiro", "marco", "abril", "maio", "junho"]
+        },
+        "competency": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "difficultyLevel": {
+          "type": "number"
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "attempts": {
+          "type": "number"
+        },
+        "correctCount": {
+          "type": "number"
+        },
+        "totalCount": {
+          "type": "number"
+        },
+        "hintsUsed": {
+          "type": "number"
+        },
+        "autonomyDegree": {
+          "type": "string",
+          "enum": ["Com apoio total", "Com apoio parcial", "Autónomo"]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "studentId", "activityId", "activityTitle", "month", "competency", "difficultyLevel", "date", "attempts", "correctCount", "totalCount", "hintsUsed", "autonomyDegree", "createdAt"]
+    },
+    "GlossaryEntry": {
+      "title": "GlossaryEntry",
+      "description": "Personal glossary word saved by a student.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "word": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "meaning": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "example": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "dateAdded": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "studentId", "word", "meaning", "example", "dateAdded", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/professors/{profId}": {
+      "schema": { "$ref": "#/entities/Professor" },
+      "description": "Authorized professors and administrator accounts."
+    },
+    "/interventionFields/{fieldId}": {
+      "schema": { "$ref": "#/entities/InterventionFieldDefinition" },
+      "description": "Administrator-defined custom fields for student intervention profiles."
+    },
+    "/students/{studentId}": {
+      "schema": { "$ref": "#/entities/StudentProfile" },
+      "description": "Student profiles with class (turma), age, intervention profile, and custom fields."
+    },
+    "/plans/{studentId}": {
+      "schema": { "$ref": "#/entities/IndividualPlan" },
+      "description": "Individual intervention plan keyed by studentId."
+    },
+    "/assessments/{studentId}": {
+      "schema": { "$ref": "#/entities/InitialAssessment" },
+      "description": "Initial competency assessment keyed by studentId (staff only)."
+    },
+    "/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/SessionRecord" },
+      "description": "Lesson summaries recorded by teachers (staff only)."
+    },
+    "/reports/{studentId}": {
+      "schema": { "$ref": "#/entities/FinalReport" },
+      "description": "End-of-year report keyed by studentId (staff only)."
+    },
+    "/activities/{activityId}": {
+      "schema": { "$ref": "#/entities/PedagogicalActivity" },
+      "description": "Pedagogical exercises and games."
+    },
+    "/results/{resultId}": {
+      "schema": { "$ref": "#/entities/ActivityResult" },
+      "description": "Activity completion results recorded by students."
+    },
+    "/glossary/{entryId}": {
+      "schema": { "$ref": "#/entities/GlossaryEntry" },
+      "description": "Personal glossary entries added by students."
+    }
+  }
+}

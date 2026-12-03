@@ -28,7 +28,7 @@ export function usernameToEmail(username: string): string {
 
 /** The single, hardcoded teacher-area login. */
 export const DEMO_ACCOUNTS: (Professor & { password: string })[] = [
-  { id: 'dulce', username: 'dulce', password: 'dulce', displayName: 'Dulce', role: 'teacher' },
+  { id: 'dulce', email: 'ddulcec@gmail.com', username: 'dulce', password: 'dulce', displayName: 'Dulce', role: 'admin', active: true },
 ];
 
 /** A new student's starting plan: the competencies of their profile. */
@@ -88,12 +88,15 @@ async function seed(): Promise<Store> {
   const tiago: StudentProfile = {
     id: uuid(),
     name: 'Tiago',
+    turma: '2.º A',
     age: 8,
     schoolYear: '2.º ano',
     profile: 'perfil3',
+    customInterventionFields: {},
     startDate: now().slice(0, 10),
     observations:
       'Aluno de exemplo. Gosta de histórias sobre animais.',
+    active: true,
   };
   return {
     students: [tiago],

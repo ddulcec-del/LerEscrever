@@ -2,29 +2,41 @@ import React, { useState } from 'react';
 import { INTERVENTION_PROFILES } from '../../data/curriculumData';
 import * as db from '../../lib/db';
 import type {
+  InterventionFieldDefinition,
   InterventionProfile,
   SchoolYear,
   StudentProfile,
 } from '../../types/pedagogical';
+import { CustomInterventionFields } from './CustomInterventionFields';
 import { SCHOOL_YEARS } from './StudentList';
-import { EditOnly, ReadOnlyFields } from './access';
+import { AdminOnly, EditOnly, ReadOnlyFields, useCanEdit, useIsAdmin } from './access';
 import { Card, ErrorText, Field, errorMessage, useSaver } from './ui';
 
 interface ProfileTabProps {
   student: StudentProfile;
+  interventionFields: InterventionFieldDefinition[];
   resultsCount: number;
   onSaved: () => Promise<void> | void;
   onDeleted: () => void;
+  onOpenAdmin?: () => void;
 }
 
-/** Ficha: who the student is, plus resetting progress and deleting. */
+/** Ficha: who the student is, plus resetting progress and deleting (admin only). */
 export const ProfileTab: React.FC<ProfileTabProps> = ({
   student,
+  interventionFields,
   resultsCount,
   onSaved,
   onDeleted,
+  onOpenAdmin,
 }) => {
-  const [draft, setDraft] = useState<StudentProfile>(student);
+  const isAdmin = useIsAdmin();
+  const canEdit = useCanEdit();
+  const [draft, setDraft] = useState<StudentProfile>({
+    ...student,
+    turma: student.turma ?? '',
+    customInterventionFields: student.customInterventionFields ?? {},
+  });
   const saver = useSaver();
   const set = <K extends keyof StudentProfile>(k: K, v: StudentProfile[K]) =>
     setDraft((d) => ({ ...d, [k]: v }));
@@ -33,7 +45,11 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
     e.preventDefault();
     if (!draft.name.trim()) return;
     await saver.run(async () => {
-      await db.updateStudent({ ...draft, name: draft.name.trim() });
+      await db.updateStudent({
+        ...draft,
+        name: draft.name.trim(),
+        turma: draft.turma.trim(),
+      });
       await onSaved();
     });
   };
@@ -42,75 +58,108 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
     <div className="space-y-6">
       <Card
         title="Ficha do aluno"
-        subtitle="O nome e o ano aparecem na página inicial, onde o aluno escolhe o seu perfil."
+        subtitle="O nome, o ano e a turma aparecem na página inicial, onde o aluno escolhe o seu perfil."
       >
         <form onSubmit={save} className="space-y-4">
           <ReadOnlyFields>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <Field label="Nome">
-              <input
-                className="field"
-                required
-                value={draft.name}
-                onChange={(e) => set('name', e.target.value)}
-              />
-            </Field>
-            <Field label="Idade">
-              <input
-                className="field"
-                type="number"
-                min={5}
-                max={14}
-                value={draft.age}
-                onChange={(e) => set('age', Number(e.target.value))}
-              />
-            </Field>
-            <Field label="Ano">
-              <select
-                className="field"
-                value={draft.schoolYear}
-                onChange={(e) => set('schoolYear', e.target.value as SchoolYear)}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+              <Field label="Nome">
+                <input
+                  className="field"
+                  required
+                  value={draft.name}
+                  onChange={(e) => set('name', e.target.value)}
+                />
+              </Field>
+              <Field label="Turma">
+                <input
+                  className="field"
+                  placeholder="Ex.: 2.º A"
+                  value={draft.turma}
+                  onChange={(e) => set('turma', e.target.value)}
+                />
+              </Field>
+              <Field label="Idade">
+                <input
+                  className="field"
+                  type="number"
+                  min={4}
+                  max={18}
+                  value={draft.age}
+                  onChange={(e) => set('age', Number(e.target.value))}
+                />
+              </Field>
+              <Field label="Ano">
+                <select
+                  className="field"
+                  value={draft.schoolYear}
+                  onChange={(e) => set('schoolYear', e.target.value as SchoolYear)}
+                >
+                  {SCHOOL_YEARS.map((y) => (
+                    <option key={y}>{y}</option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Início do apoio">
+                <input
+                  className="field"
+                  type="date"
+                  value={draft.startDate}
+                  onChange={(e) => set('startDate', e.target.value)}
+                />
+              </Field>
+            </div>
+
+            <div className="space-y-3 border border-edge rounded-[2px] bg-paper/60 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="label-print">Perfil de intervenção</span>
+                {isAdmin && onOpenAdmin && (
+                  <button
+                    type="button"
+                    className="text-xs font-bold text-pen underline underline-offset-4"
+                    onClick={onOpenAdmin}
+                  >
+                    Criar ou gerir campos personalizados
+                  </button>
+                )}
+              </div>
+              <Field
+                label="Tipo de perfil"
+                hint={INTERVENTION_PROFILES[draft.profile].description}
               >
-                {SCHOOL_YEARS.map((y) => (
-                  <option key={y}>{y}</option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Início do apoio">
-              <input
+                <select
+                  className="field"
+                  value={draft.profile}
+                  onChange={(e) =>
+                    set('profile', e.target.value as InterventionProfile)
+                  }
+                >
+                  {Object.entries(INTERVENTION_PROFILES).map(([id, p]) => (
+                    <option key={id} value={id}>
+                      {p.title}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+
+              <CustomInterventionFields
+                fields={interventionFields}
+                values={draft.customInterventionFields ?? {}}
+                onChange={(next) => set('customInterventionFields', next)}
+              />
+            </div>
+
+            <Field
+              label="Observações"
+              hint="Interesses, estratégias que resultam, informação útil para as sessões."
+            >
+              <textarea
                 className="field"
-                type="date"
-                value={draft.startDate}
-                onChange={(e) => set('startDate', e.target.value)}
+                rows={4}
+                value={draft.observations}
+                onChange={(e) => set('observations', e.target.value)}
               />
             </Field>
-          </div>
-          <Field
-            label="Perfil de intervenção"
-            hint={INTERVENTION_PROFILES[draft.profile].description}
-          >
-            <select
-              className="field"
-              value={draft.profile}
-              onChange={(e) =>
-                set('profile', e.target.value as InterventionProfile)
-              }
-            >
-              {Object.entries(INTERVENTION_PROFILES).map(([id, p]) => (
-                <option key={id} value={id}>
-                  {p.title}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Observações" hint="Interesses, estratégias que resultam, informação útil para as sessões.">
-            <textarea
-              className="field"
-              rows={4}
-              value={draft.observations}
-              onChange={(e) => set('observations', e.target.value)}
-            />
-          </Field>
           </ReadOnlyFields>
           <EditOnly>
             <div className="flex flex-wrap items-center gap-3">
@@ -123,9 +172,21 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
         </form>
       </Card>
 
-      <EditOnly>
-        <DangerZone student={student} resultsCount={resultsCount} onReset={onSaved} onDeleted={onDeleted} />
-      </EditOnly>
+      <AdminOnly>
+        <DangerZone
+          student={student}
+          resultsCount={resultsCount}
+          onReset={onSaved}
+          onDeleted={onDeleted}
+        />
+      </AdminOnly>
+
+      {canEdit && !isAdmin && (
+        <p className="text-xs text-ink-soft">
+          Nota: apenas a administradora (Dulce) pode apagar perfis de alunos ou
+          repor o progresso.
+        </p>
+      )}
     </div>
   );
 };

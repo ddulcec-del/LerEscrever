@@ -42,6 +42,7 @@ interface StudentDetailProps {
   onBack: () => void;
   onChanged: () => Promise<void> | void;
   onDeleted: () => void;
+  onOpenAdmin?: () => void;
 }
 
 export const StudentDetail: React.FC<StudentDetailProps> = ({
@@ -50,6 +51,7 @@ export const StudentDetail: React.FC<StudentDetailProps> = ({
   onBack,
   onChanged,
   onDeleted,
+  onOpenAdmin,
 }) => {
   const [tab, setTab] = useState<StudentTab>('ficha');
   const [records, setRecords] = useState<StudentRecords | null>(null);
@@ -97,7 +99,8 @@ export const StudentDetail: React.FC<StudentDetailProps> = ({
             {student.name}
           </div>
           <div className="label-print mt-2">
-            {student.schoolYear} · {student.age} anos ·{' '}
+            {student.schoolYear}
+            {student.turma ? ` · Turma ${student.turma}` : ''} · {student.age} anos ·{' '}
             {INTERVENTION_PROFILES[student.profile].shortTitle} · Nível{' '}
             {plan.difficultyLevel}
           </div>
@@ -129,9 +132,11 @@ export const StudentDetail: React.FC<StudentDetailProps> = ({
       {tab === 'ficha' && (
         <ProfileTab
           student={student}
+          interventionFields={data.interventionFields}
           resultsCount={results.length}
           onSaved={onChanged}
           onDeleted={onDeleted}
+          onOpenAdmin={onOpenAdmin}
         />
       )}
       {tab !== 'ficha' && !records && !error && <Loading />}
@@ -173,6 +178,7 @@ export const StudentDetail: React.FC<StudentDetailProps> = ({
           results={results}
           records={records}
           activities={data.activities}
+          interventionFields={data.interventionFields}
           onRecordsChanged={loadRecords}
         />
       )}

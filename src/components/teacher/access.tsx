@@ -2,8 +2,10 @@ import React, { createContext, useContext } from 'react';
 import type { Professor } from '../../types/pedagogical';
 
 /**
- * Who is using the teacher area. Auditors see every screen but can't change
- * anything; the database rules enforce the same (is_teacher()).
+ * Who is using the teacher area.
+ * - admin (Dulce): full control including professors, custom intervention fields, and deleting students.
+ * - teacher: can create/edit/delete exercises and insert/edit students, but cannot delete students.
+ * - auditor: read-only access.
  */
 const ProfessorContext = createContext<Professor | null>(null);
 
@@ -13,11 +15,20 @@ export function useProfessor(): Professor | null {
   return useContext(ProfessorContext);
 }
 
-export function useCanEdit(): boolean {
-  return useContext(ProfessorContext)?.role === 'teacher';
+export function useIsAdmin(): boolean {
+  return useContext(ProfessorContext)?.role === 'admin';
 }
 
-/** Shows its children only to professors who can edit. */
+export function useCanEdit(): boolean {
+  const role = useContext(ProfessorContext)?.role;
+  return role === 'admin' || role === 'teacher';
+}
+
+/** Shows its children only to the administrator (Dulce). */
+export const AdminOnly: React.FC<{ children: React.ReactNode }> = ({ children }) =>
+  useIsAdmin() ? <>{children}</> : null;
+
+/** Shows its children only to professors/admins who can edit. */
 export const EditOnly: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   useCanEdit() ? <>{children}</> : null;
 

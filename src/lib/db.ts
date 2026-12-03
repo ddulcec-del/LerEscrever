@@ -1,8 +1,7 @@
 /**
- * The data layer the app uses. This version has no server or database:
- * everything is kept in this browser (localDb.ts).
+ * The data layer the app uses: backed by Firebase Firestore & Google Auth.
  */
-export * from './localDb';
+export * from './firebaseDb';
 
-/** Kept for the screens that show "data stays in this browser" notices. */
-export const isDemoMode = true;
+/** Production Firebase mode (data is synced in Firestore). */
+export const isDemoMode = false;

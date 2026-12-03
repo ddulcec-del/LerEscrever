@@ -365,8 +365,7 @@ export const Landing: React.FC<LandingProps> = ({
             </h2>
             <p className="text-base opacity-80">
               Perfis de alunos, avaliação inicial, plano individual, registo de
-              sessões e relatórios. Todos os dados ficam guardados apenas neste
-              dispositivo — nada é enviado para a internet.
+              sessões e relatórios guardados de forma segura na nuvem (Firebase).
             </p>
           </div>
           <button

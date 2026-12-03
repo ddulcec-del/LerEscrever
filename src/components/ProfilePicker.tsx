@@ -52,7 +52,7 @@ export const ProfilePicker: React.FC<ProfilePickerProps> = ({
                   {s.name}
                 </span>
                 <span className="block text-sm font-semibold text-ink-soft mt-1.5">
-                  {s.schoolYear}
+                  {s.turma ? `${s.schoolYear} · ${s.turma}` : s.schoolYear}
                 </span>
               </button>
             </li>

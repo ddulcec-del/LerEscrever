@@ -1,23 +1,25 @@
 import React, { useState } from 'react';
 import { LogIn } from 'lucide-react';
 import * as db from '../../lib/db';
-import { ErrorText, Field } from './ui';
+import { ErrorText } from './ui';
 
 export const TeacherLogin: React.FC = () => {
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const loginWithGoogle = async () => {
     setBusy(true);
     setError(null);
     try {
-      await db.signIn(username, password);
+      await db.signInWithGoogle();
       // TeacherArea switches screens through onAuthChange.
-    } catch {
-      setError('Utilizador ou palavra-passe errados.');
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg.includes('popup-closed-by-user')) {
+        setError('A janela de autenticação foi fechada antes de concluir.');
+      } else {
+        setError('Não foi possível entrar com a conta Google. Tente novamente.');
+      }
     } finally {
       setBusy(false);
     }
@@ -32,36 +34,26 @@ export const TeacherLogin: React.FC = () => {
         </h1>
       </div>
 
-      <form onSubmit={submit} className="sketch p-6 space-y-4">
-        <Field label="Utilizador">
-          <input
-            className="field"
-            autoComplete="username"
-            required
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-          />
-        </Field>
-        <Field label="Palavra-passe">
-          <input
-            className="field"
-            type="password"
-            autoComplete="current-password"
-            required
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
-        </Field>
-        <p className="text-sm text-ink-soft">
-          Versão offline: utilizador <code>{db.DEMO_ACCOUNTS[0].username}</code>,
-          palavra-passe <code>{db.DEMO_ACCOUNTS[0].password}</code>.
+      <div className="sketch p-6 space-y-4">
+        <p className="text-sm text-ink-soft leading-relaxed">
+          Entre com a sua conta Google autorizada para aceder aos perfis dos
+          alunos, planos individuais, sumários e gestão de exercícios.
+        </p>
+        <p className="text-xs text-ink-soft">
+          Se é professor(a) e ainda não tem acesso, peça à administradora
+          (Dulce) para adicionar o seu email Google na secção Administração.
         </p>
         <ErrorText error={error} />
-        <button type="submit" className="btn btn-pen" disabled={busy}>
+        <button
+          type="button"
+          onClick={loginWithGoogle}
+          className="btn btn-pen"
+          disabled={busy}
+        >
           <LogIn className="w-4 h-4" />
-          {busy ? 'A entrar…' : 'Entrar'}
+          {busy ? 'A autenticar…' : 'Entrar com Google'}
         </button>
-      </form>
+      </div>
     </div>
   );
 };

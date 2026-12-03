@@ -72,38 +72,6 @@ function saveToStorage(key: string, value: unknown) {
 const errorMessage = (e: unknown) =>
   e instanceof Error ? e.message : String(e);
 
-/** A strip at the top says this is the offline version: data stays in this browser. */
-function DemoBanner() {
-  return (
-    <div className="no-print border-b-[1.6px] border-ink bg-pencil/40 px-4 sm:px-6 py-2 text-sm text-ink">
-      <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-        <span>
-          <strong>Versão experimental offline</strong>: os dados ficam só
-          neste navegador. Área da Professora:{' '}
-          <code>{db.DEMO_ACCOUNTS[0].username}</code> /{' '}
-          <code>{db.DEMO_ACCOUNTS[0].password}</code>.
-        </span>
-        <button
-          type="button"
-          className="font-semibold underline underline-offset-4"
-          onClick={() => {
-            if (
-              window.confirm(
-                'Apagar os dados deste navegador e recomeçar com o exemplo?'
-              )
-            ) {
-              db.resetDemo();
-              window.location.reload();
-            }
-          }}
-        >
-          Recomeçar
-        </button>
-      </div>
-    </div>
-  );
-}
-
 export default function App() {
   const [activeSection, setActiveSection] = useState<NavSectionId>('inicio');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -409,8 +377,6 @@ export default function App() {
           </div>
         </header>
 
-        {db.isDemoMode && <DemoBanner />}
-
         {!onTeacher && (
           <AccessibilityBar
             settings={accessibility}
@@ -512,7 +478,9 @@ export default function App() {
                       <div className="flex items-baseline justify-between gap-2">
                         <span className="label-print">Aluno(a) ativo(a)</span>
                         <span className="text-sm font-semibold text-ink-soft">
-                          {activeStudent.schoolYear}
+                          {activeStudent.turma
+                            ? `${activeStudent.schoolYear} · ${activeStudent.turma}`
+                            : activeStudent.schoolYear}
                         </span>
                       </div>
                       <div className="hand text-4xl font-bold text-pen leading-none mt-1.5">

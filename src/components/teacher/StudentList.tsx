@@ -3,10 +3,12 @@ import { ArrowRight, UserPlus } from 'lucide-react';
 import { INTERVENTION_PROFILES } from '../../data/curriculumData';
 import * as db from '../../lib/db';
 import type {
+  InterventionFieldDefinition,
   InterventionProfile,
   SchoolYear,
 } from '../../types/pedagogical';
 import { computePoints, formatDate, todayLocal } from '../../utils/progress';
+import { CustomInterventionFields } from './CustomInterventionFields';
 import type { TeacherData } from './TeacherArea';
 import { useCanEdit } from './access';
 import { Card, ErrorText, Field, errorMessage } from './ui';
@@ -47,6 +49,7 @@ export const StudentList: React.FC<StudentListProps> = ({
 
       {showForm && (
         <NewStudentForm
+          interventionFields={data.interventionFields}
           onCancel={data.students.length > 0 ? () => setShowForm(false) : undefined}
           onCreated={(id) => {
             setShowForm(false);
@@ -73,7 +76,7 @@ export const StudentList: React.FC<StudentListProps> = ({
                     {s.name}
                   </span>
                   <span className="text-sm font-semibold text-ink-soft whitespace-nowrap">
-                    {s.schoolYear}
+                    {s.turma ? `${s.schoolYear} · ${s.turma}` : s.schoolYear}
                   </span>
                 </div>
                 <div className="label-print">
@@ -117,13 +120,16 @@ export const StudentList: React.FC<StudentListProps> = ({
 };
 
 const NewStudentForm: React.FC<{
+  interventionFields: InterventionFieldDefinition[];
   onCancel?: () => void;
   onCreated: (id: string) => void;
-}> = ({ onCancel, onCreated }) => {
+}> = ({ interventionFields, onCancel, onCreated }) => {
   const [name, setName] = useState('');
+  const [turma, setTurma] = useState('');
   const [age, setAge] = useState(8);
   const [schoolYear, setSchoolYear] = useState<SchoolYear>('2.º ano');
   const [profile, setProfile] = useState<InterventionProfile>('perfil3');
+  const [customFields, setCustomFields] = useState<Record<string, string | boolean>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -135,9 +141,11 @@ const NewStudentForm: React.FC<{
     try {
       const created = await db.createStudent({
         name: name.trim(),
+        turma: turma.trim(),
         age,
         schoolYear,
         profile,
+        customInterventionFields: customFields,
         startDate: todayLocal(),
         observations: '',
       });
@@ -153,51 +161,68 @@ const NewStudentForm: React.FC<{
       title="Novo aluno"
       subtitle="O aluno passa a aparecer na página inicial para escolher o seu perfil. O plano começa com as competências do perfil de intervenção."
     >
-      <form onSubmit={submit} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
-        <Field label="Nome" className="lg:col-span-1">
-          <input
-            className="field"
-            required
-            autoFocus
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-        </Field>
-        <Field label="Idade">
-          <input
-            className="field"
-            type="number"
-            min={5}
-            max={14}
-            value={age}
-            onChange={(e) => setAge(Number(e.target.value))}
-          />
-        </Field>
-        <Field label="Ano">
-          <select
-            className="field"
-            value={schoolYear}
-            onChange={(e) => setSchoolYear(e.target.value as SchoolYear)}
-          >
-            {SCHOOL_YEARS.map((y) => (
-              <option key={y}>{y}</option>
-            ))}
-          </select>
-        </Field>
-        <Field label="Perfil de intervenção">
-          <select
-            className="field"
-            value={profile}
-            onChange={(e) => setProfile(e.target.value as InterventionProfile)}
-          >
-            {Object.entries(INTERVENTION_PROFILES).map(([id, p]) => (
-              <option key={id} value={id}>
-                {p.shortTitle}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <div className="sm:col-span-2 lg:col-span-4 flex flex-wrap items-center gap-3">
+      <form onSubmit={submit} className="space-y-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 items-end">
+          <Field label="Nome">
+            <input
+              className="field"
+              required
+              autoFocus
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </Field>
+          <Field label="Turma">
+            <input
+              className="field"
+              placeholder="Ex.: 2.º A"
+              value={turma}
+              onChange={(e) => setTurma(e.target.value)}
+            />
+          </Field>
+          <Field label="Idade">
+            <input
+              className="field"
+              type="number"
+              min={4}
+              max={18}
+              value={age}
+              onChange={(e) => setAge(Number(e.target.value))}
+            />
+          </Field>
+          <Field label="Ano">
+            <select
+              className="field"
+              value={schoolYear}
+              onChange={(e) => setSchoolYear(e.target.value as SchoolYear)}
+            >
+              {SCHOOL_YEARS.map((y) => (
+                <option key={y}>{y}</option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Perfil de intervenção">
+            <select
+              className="field"
+              value={profile}
+              onChange={(e) => setProfile(e.target.value as InterventionProfile)}
+            >
+              {Object.entries(INTERVENTION_PROFILES).map(([id, p]) => (
+                <option key={id} value={id}>
+                  {p.shortTitle}
+                </option>
+              ))}
+            </select>
+          </Field>
+        </div>
+
+        <CustomInterventionFields
+          fields={interventionFields}
+          values={customFields}
+          onChange={setCustomFields}
+        />
+
+        <div className="flex flex-wrap items-center gap-3">
           <button type="submit" className="btn btn-pen btn-sm" disabled={busy}>
             {busy ? 'A criar…' : 'Criar aluno'}
           </button>

@@ -10,6 +10,7 @@ import type {
   ActivityResult,
   FinalReport,
   IndividualPlan,
+  InterventionFieldDefinition,
   PedagogicalActivity,
   StudentProfile,
 } from '../../types/pedagogical';
@@ -31,6 +32,7 @@ interface ProgressReportTabProps {
   results: ActivityResult[];
   records: StudentRecords;
   activities: PedagogicalActivity[];
+  interventionFields: InterventionFieldDefinition[];
   onRecordsChanged: () => Promise<void>;
 }
 
@@ -60,6 +62,7 @@ export const ProgressReportTab: React.FC<ProgressReportTabProps> = ({
   results,
   records,
   activities,
+  interventionFields,
   onRecordsChanged,
 }) => {
   const [report, setReport] = useState<FinalReport>(
@@ -248,6 +251,7 @@ export const ProgressReportTab: React.FC<ProgressReportTabProps> = ({
         results={results}
         records={records}
         activities={activities}
+        interventionFields={interventionFields}
         report={report}
         rows={rows}
       />
@@ -313,9 +317,10 @@ const PrintableReport: React.FC<{
   results: ActivityResult[];
   records: StudentRecords;
   activities: PedagogicalActivity[];
+  interventionFields: InterventionFieldDefinition[];
   report: FinalReport;
   rows: ReturnType<typeof competencyRows>;
-}> = ({ student, plan, results, records, activities, report, rows }) => {
+}> = ({ student, plan, results, records, activities, interventionFields, report, rows }) => {
   const done = new Set(results.map((r) => r.activityId));
   const name = (id: string) => {
     const a = activities.find((x) => x.id === id);
@@ -324,6 +329,15 @@ const PrintableReport: React.FC<{
   const H = ({ children }: { children: React.ReactNode }) => (
     <h3 className="text-lg font-bold border-b border-ink pb-1 mt-6 mb-2">{children}</h3>
   );
+  const customEntries = interventionFields
+    .filter((f) => f.active)
+    .map((f) => ({
+      label: f.label,
+      value: student.customInterventionFields?.[f.id],
+    }))
+    .filter((item) =>
+      typeof item.value === 'boolean' ? item.value : Boolean(item.value)
+    );
 
   return (
     <article className="hidden print:block text-[11pt] leading-snug text-black">
@@ -338,7 +352,10 @@ const PrintableReport: React.FC<{
         <tbody>
           <tr>
             <td><strong>Aluno(a):</strong> {student.name}</td>
-            <td><strong>Idade / ano:</strong> {student.age} anos · {student.schoolYear}</td>
+            <td>
+              <strong>Idade / ano / turma:</strong> {student.age} anos · {student.schoolYear}
+              {student.turma ? ` (${student.turma})` : ''}
+            </td>
           </tr>
           <tr>
             <td><strong>Perfil:</strong> {INTERVENTION_PROFILES[student.profile].title}</td>
@@ -350,6 +367,16 @@ const PrintableReport: React.FC<{
           </tr>
         </tbody>
       </table>
+      {customEntries.length > 0 && (
+        <ul className="text-sm mb-2">
+          {customEntries.map((item) => (
+            <li key={item.label}>
+              <strong>{item.label}:</strong>{' '}
+              {typeof item.value === 'boolean' ? 'Sim' : item.value}
+            </li>
+          ))}
+        </ul>
+      )}
       {student.observations && <p className="text-sm"><strong>Observações:</strong> {student.observations}</p>}
 
       <H>1. Avaliação inicial{records.assessment && ` (${formatDate(records.assessment.date)})`}</H>
