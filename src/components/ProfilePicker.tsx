@@ -13,31 +13,40 @@ interface ProfilePickerProps {
   autoFocusUsername?: boolean;
 }
 
-function formatLoginError(err: unknown): string {
+function formatLoginError(err: unknown): {
+  text: string;
+  consoleUrl?: string;
+} {
   const msg = err instanceof Error ? err.message : String(err);
   if (msg.includes('auth/operation-not-allowed')) {
     const consoleUrl = db.projectId
       ? `https://console.firebase.google.com/project/${db.projectId}/authentication/providers`
       : 'https://console.firebase.google.com/';
-    return (
-      `O início de sessão com nome de utilizador e palavra-passe ainda não está ativo no Firebase. ` +
-      `Ative o fornecedor "E-mail/palavra-passe" na Consola do Firebase (${consoleUrl}).`
-    );
+    return {
+      text: 'O início de sessão com nome de utilizador e palavra-passe ainda não está ativo no Firebase. Ative o fornecedor "E-mail/palavra-passe" na Consola do Firebase.',
+      consoleUrl,
+    };
   }
   if (
     msg.includes('auth/invalid-credential') ||
     msg.includes('auth/wrong-password') ||
     msg.includes('auth/user-not-found')
   ) {
-    return 'Nome de utilizador ou palavra-passe incorretos. Verifique os dados e tente novamente.';
+    return {
+      text: 'Nome de utilizador ou palavra-passe incorretos. Verifique os dados e tente novamente.',
+    };
   }
   if (msg.includes('auth/weak-password')) {
-    return 'A palavra-passe é demasiado fraca. Use pelo menos 8 caracteres.';
+    return {
+      text: 'A palavra-passe é demasiado fraca. Use pelo menos 8 caracteres.',
+    };
   }
   if (msg.includes('auth/too-many-requests')) {
-    return 'Demasiadas tentativas seguidas. Aguarde alguns minutos e tente novamente.';
+    return {
+      text: 'Demasiadas tentativas seguidas. Aguarde alguns minutos e tente novamente.',
+    };
   }
-  return msg;
+  return { text: msg };
 }
 
 /**
@@ -56,7 +65,10 @@ export const ProfilePicker: React.FC<ProfilePickerProps> = ({
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{
+    text: string;
+    consoleUrl?: string;
+  } | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -72,9 +84,9 @@ export const ProfilePicker: React.FC<ProfilePickerProps> = ({
       const student = await db.getStudent(session.user.id);
       if (!student) {
         await db.signOut();
-        setError(
-          'Esta conta de aluno não está ativa. Pede ajuda à tua professora.'
-        );
+        setError({
+          text: 'Esta conta de aluno não está ativa. Pede ajuda à tua professora.',
+        });
         return;
       }
       onLoggedIn(student);
@@ -161,12 +173,24 @@ export const ProfilePicker: React.FC<ProfilePickerProps> = ({
           </div>
 
           {error && (
-            <p
+            <div
               role="alert"
-              className="text-sm font-semibold text-mark bg-eraser/20 border-2 border-dashed border-ink/50 rounded-[3px] px-3 py-2"
+              className="text-sm font-semibold text-mark bg-eraser/20 border-2 border-dashed border-ink/50 rounded-[3px] px-3 py-2 space-y-1.5"
             >
-              {error}
-            </p>
+              <p>{error.text}</p>
+              {error.consoleUrl && (
+                <p>
+                  <a
+                    href={error.consoleUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline underline-offset-4 text-ink hover:text-pen"
+                  >
+                    Abrir Consola do Firebase (Authentication → Sign-in method)
+                  </a>
+                </p>
+              )}
+            </div>
           )}
 
           <div className="flex flex-wrap items-center gap-3">
