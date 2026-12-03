@@ -61,12 +61,14 @@ function getFbAuth(): Auth {
 }
 
 export const INTERNAL_AUTH_DOMAIN = 'lerescrever.app';
+export const INTERNAL_STUDENT_AUTH_DOMAIN = 'aluno.lerescrever.app';
 
 export interface Session {
   user: {
     id: string;
     username?: string;
     displayName?: string;
+    userType?: 'staff' | 'student';
   };
 }
 
@@ -107,6 +109,64 @@ export function usernameToAuthEmail(username: string): string {
   return u.includes('@') ? u : `${u}@${INTERNAL_AUTH_DOMAIN}`;
 }
 
+export function studentUsernameToAuthEmail(username: string): string {
+  const u = normalizeUsername(username);
+  return u.includes('@') ? u : `${u}@${INTERNAL_STUDENT_AUTH_DOMAIN}`;
+}
+
+const PASSWORD_WORDS = [
+  'bola',
+  'casa',
+  'dado',
+  'fada',
+  'flor',
+  'gato',
+  'lago',
+  'leao',
+  'mala',
+  'pato',
+  'pino',
+  'rato',
+  'sapo',
+  'vela',
+];
+
+function randomInt(max: number): number {
+  if (typeof crypto !== 'undefined' && 'getRandomValues' in crypto) {
+    const arr = new Uint32Array(1);
+    crypto.getRandomValues(arr);
+    return arr[0] % max;
+  }
+  return Math.floor(Math.random() * max);
+}
+
+export function generateFriendlyPassword(): string {
+  const word = PASSWORD_WORDS[randomInt(PASSWORD_WORDS.length)];
+  const digits = String(1000 + randomInt(9000));
+  return `${word}${digits}`;
+}
+
+export function generateStudentUsername(
+  name: string,
+  takenUsernames: Set<string>
+): string {
+  const ascii = name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '.')
+    .replace(/\.+/g, '.')
+    .replace(/^\.|\.$/g, '');
+  const base = (ascii.length >= 2 ? ascii : `aluno${ascii}`).slice(0, 48);
+  let candidate = base;
+  let counter = 2;
+  while (takenUsernames.has(candidate)) {
+    candidate = `${base}${counter}`;
+    counter += 1;
+  }
+  return candidate;
+}
+
 function stripUndefined<T>(val: T): T {
   if (Array.isArray(val)) {
     return val.map((item) => stripUndefined(item)) as unknown as T;
@@ -137,14 +197,19 @@ function sanitizeCustomFields(
 
 function userToSession(user: User | null): Session | null {
   if (!user) return null;
-  const usernameFromEmail = user.email
-    ? user.email.replace(`@${INTERNAL_AUTH_DOMAIN}`, '')
+  const email = user.email ?? '';
+  const isStudent = email.endsWith(`@${INTERNAL_STUDENT_AUTH_DOMAIN}`);
+  const usernameFromEmail = email
+    ? email
+        .replace(`@${INTERNAL_STUDENT_AUTH_DOMAIN}`, '')
+        .replace(`@${INTERNAL_AUTH_DOMAIN}`, '')
     : undefined;
   return {
     user: {
       id: user.uid,
       username: usernameFromEmail,
       displayName: user.displayName ?? undefined,
+      userType: isStudent ? 'student' : 'staff',
     },
   };
 }
@@ -257,6 +322,24 @@ export async function signInWithUsernamePassword(
   const cred = await signInWithEmailAndPassword(
     getFbAuth(),
     usernameToAuthEmail(cleanUsername),
+    password
+  );
+  const s = userToSession(cred.user);
+  if (!s) throw new Error('Falha ao iniciar sessão.');
+  return s;
+}
+
+export async function signInStudentWithUsernamePassword(
+  username: string,
+  password: string
+): Promise<Session> {
+  const cleanUsername = validateUsername(username);
+  if (!password) {
+    throw new Error('Introduza a palavra-passe.');
+  }
+  const cred = await signInWithEmailAndPassword(
+    getFbAuth(),
+    studentUsernameToAuthEmail(cleanUsername),
     password
   );
   const s = userToSession(cred.user);
@@ -518,6 +601,7 @@ export async function deleteInterventionField(id: string): Promise<void> {
 function docToStudent(id: string, data: DocumentData): StudentProfile {
   return {
     id,
+    username: String(data.username ?? ''),
     name: String(data.name ?? ''),
     turma: String(data.turma ?? ''),
     age: Number(data.age ?? 8),
@@ -533,6 +617,18 @@ function docToStudent(id: string, data: DocumentData): StudentProfile {
   };
 }
 
+export async function getStudent(studentId: string): Promise<StudentProfile | null> {
+  try {
+    const snap = await getDoc(doc(getDb(), 'students', studentId));
+    if (!snap.exists()) return null;
+    const student = docToStudent(snap.id, snap.data());
+    if (!student.active) return null;
+    return student;
+  } catch {
+    return null;
+  }
+}
+
 export async function listStudents(): Promise<StudentProfile[]> {
   try {
     const q = query(collection(getDb(), 'students'), where('active', '==', true));
@@ -545,12 +641,52 @@ export async function listStudents(): Promise<StudentProfile[]> {
   }
 }
 
+export interface CreatedStudentResult {
+  student: StudentProfile;
+  credentials: {
+    username: string;
+    password: string;
+  };
+}
+
 export async function createStudent(
-  s: Omit<StudentProfile, 'id'>
-): Promise<StudentProfile> {
-  const id = uuid();
+  s: Omit<StudentProfile, 'id' | 'username'> & { username?: string }
+): Promise<CreatedStudentResult> {
+  const existing = await listStudents();
+  const taken = new Set(existing.map((st) => st.username).filter(Boolean));
+  const baseUsername = s.username
+    ? validateUsername(s.username)
+    : generateStudentUsername(s.name, taken);
+  const password = generateFriendlyPassword();
+
+  const createdAuth = await withSecondaryAuth(async (secondaryAuth) => {
+    let candidate = baseUsername;
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      try {
+        const cred = await createUserWithEmailAndPassword(
+          secondaryAuth,
+          studentUsernameToAuthEmail(candidate),
+          password
+        );
+        const uid = cred.user.uid;
+        await fbSignOut(secondaryAuth);
+        return { uid, username: candidate };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.includes('auth/email-already-in-use') && !s.username) {
+          candidate = `${baseUsername.slice(0, 44)}${10 + randomInt(90)}`;
+          continue;
+        }
+        throw err;
+      }
+    }
+    throw new Error('Não foi possível gerar um nome de utilizador único para o aluno.');
+  });
+
+  const id = createdAuth.uid;
   const student: StudentProfile = {
     id,
+    username: createdAuth.username,
     name: clip(s.name.trim(), 100),
     turma: clip(s.turma.trim(), 40),
     age: Math.min(18, Math.max(4, Number(s.age) || 8)),
@@ -573,7 +709,13 @@ export async function createStudent(
       ...plan,
       updatedAt: serverTimestamp(),
     });
-    return student;
+    return {
+      student,
+      credentials: {
+        username: createdAuth.username,
+        password,
+      },
+    };
   } catch (e) {
     handleFirestoreError(e, OperationType.CREATE, `students/${id}`);
   }

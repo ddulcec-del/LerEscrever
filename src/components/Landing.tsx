@@ -10,12 +10,11 @@ import { ProfilePicker } from './ProfilePicker';
 import { Doodle, PencilSheet, Scribble } from './Sketch';
 
 interface LandingProps {
-  activeStudent?: StudentProfile;
-  students: StudentProfile[];
-  studentsLoading: boolean;
+  activeStudent?: StudentProfile | null;
+  studentLoading?: boolean;
   studentResults: ActivityResult[];
   audioEnabled: boolean;
-  onPickStudent: (id: string) => void;
+  onStudentLogin: (student: StudentProfile) => void;
   onChangeStudent: () => void;
   onSpeakWelcome: () => void;
   onNavigate: (id: NavSectionId) => void;
@@ -85,11 +84,10 @@ const EXPLORE: {
 
 export const Landing: React.FC<LandingProps> = ({
   activeStudent,
-  students,
-  studentsLoading,
+  studentLoading = false,
   studentResults,
   audioEnabled,
-  onPickStudent,
+  onStudentLogin,
   onChangeStudent,
   onSpeakWelcome,
   onNavigate,
@@ -122,9 +120,8 @@ export const Landing: React.FC<LandingProps> = ({
                   Olá! Bem-vindo(a) ao Ler e Escrever a Brincar!
                 </p>
                 <ProfilePicker
-                  students={students}
-                  loading={studentsLoading}
-                  onPick={onPickStudent}
+                  loading={studentLoading}
+                  onLoggedIn={onStudentLogin}
                 />
               </div>
             ) : (
@@ -174,7 +171,7 @@ export const Landing: React.FC<LandingProps> = ({
                   onClick={onChangeStudent}
                   className="text-sm font-semibold text-ink-soft underline underline-offset-4 hover:text-ink"
                 >
-                  Não és {activeStudent.name}? Mudar de aluno
+                  Não és {activeStudent.name}? Sair da conta
                 </button>
               </div>
             )}

@@ -56,6 +56,14 @@ export const signInWithUsernamePassword = (
     ? fb.signInWithUsernamePassword(username, password)
     : local.signInWithUsernamePassword(username, password);
 
+export const signInStudentWithUsernamePassword = (
+  username: string,
+  password: string
+): Promise<Session> =>
+  isFirebaseConfigured
+    ? fb.signInStudentWithUsernamePassword(username, password)
+    : local.signInStudentWithUsernamePassword(username, password);
+
 export const changeOwnPassword = (
   currentPassword: string,
   newPassword: string
@@ -122,12 +130,17 @@ export const deleteInterventionField = (id: string): Promise<void> =>
 
 // -------------------------------------------------------------- students
 
+export type CreatedStudentResult = fb.CreatedStudentResult;
+
+export const getStudent = (studentId: string): Promise<StudentProfile | null> =>
+  isFirebaseConfigured ? fb.getStudent(studentId) : local.getStudent(studentId);
+
 export const listStudents = (): Promise<StudentProfile[]> =>
   isFirebaseConfigured ? fb.listStudents() : local.listStudents();
 
 export const createStudent = (
-  s: Omit<StudentProfile, 'id'>
-): Promise<StudentProfile> =>
+  s: Omit<StudentProfile, 'id' | 'username'> & { username?: string }
+): Promise<CreatedStudentResult> =>
   isFirebaseConfigured ? fb.createStudent(s) : local.createStudent(s);
 
 export const updateStudent = (s: StudentProfile): Promise<void> =>

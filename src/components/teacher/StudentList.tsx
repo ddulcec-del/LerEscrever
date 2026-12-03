@@ -6,6 +6,7 @@ import type {
   InterventionFieldDefinition,
   InterventionProfile,
   SchoolYear,
+  StudentCredentials,
 } from '../../types/pedagogical';
 import { computePoints, formatDate, todayLocal } from '../../utils/progress';
 import { CustomInterventionFields } from './CustomInterventionFields';
@@ -18,7 +19,18 @@ export const SCHOOL_YEARS: SchoolYear[] = ['1.º ano', '2.º ano', '3.º ano', '
 interface StudentListProps {
   data: TeacherData;
   onOpen: (id: string) => void;
-  onCreated: (id: string) => void;
+  onCreated: (id: string, credentials: StudentCredentials) => void;
+}
+
+function formatCreateStudentError(err: unknown): string {
+  const msg = errorMessage(err);
+  if (msg.includes('auth/email-already-in-use')) {
+    return 'Esse nome de utilizador (nickname) já está a ser utilizado por outro aluno.';
+  }
+  if (msg.includes('auth/operation-not-allowed')) {
+    return 'O fornecedor E-mail/palavra-passe precisa de estar ativo no Firebase Authentication para criar contas de alunos.';
+  }
+  return msg;
 }
 
 export const StudentList: React.FC<StudentListProps> = ({
@@ -51,9 +63,9 @@ export const StudentList: React.FC<StudentListProps> = ({
         <NewStudentForm
           interventionFields={data.interventionFields}
           onCancel={data.students.length > 0 ? () => setShowForm(false) : undefined}
-          onCreated={(id) => {
+          onCreated={(id, credentials) => {
             setShowForm(false);
-            onCreated(id);
+            onCreated(id, credentials);
           }}
         />
       )}
@@ -72,9 +84,16 @@ export const StudentList: React.FC<StudentListProps> = ({
                 className="group sketch sketch-shade w-full text-left p-5 space-y-3 transition-transform duration-150 hover:-translate-y-1 hover:[--sketch-fill:color-mix(in_srgb,var(--color-pencil)_22%,var(--color-sheet))] focus-visible:-translate-y-1"
               >
                 <div className="flex items-baseline justify-between gap-3">
-                  <span className="hand text-4xl font-bold text-pen leading-none">
-                    {s.name}
-                  </span>
+                  <div>
+                    <span className="hand text-4xl font-bold text-pen leading-none block">
+                      {s.name}
+                    </span>
+                    {s.username && (
+                      <span className="text-xs font-semibold text-ink-soft">
+                        @{s.username}
+                      </span>
+                    )}
+                  </div>
                   <span className="text-sm font-semibold text-ink-soft whitespace-nowrap">
                     {s.turma ? `${s.schoolYear} · ${s.turma}` : s.schoolYear}
                   </span>
@@ -122,9 +141,10 @@ export const StudentList: React.FC<StudentListProps> = ({
 const NewStudentForm: React.FC<{
   interventionFields: InterventionFieldDefinition[];
   onCancel?: () => void;
-  onCreated: (id: string) => void;
+  onCreated: (id: string, credentials: StudentCredentials) => void;
 }> = ({ interventionFields, onCancel, onCreated }) => {
   const [name, setName] = useState('');
+  const [username, setUsername] = useState('');
   const [turma, setTurma] = useState('');
   const [age, setAge] = useState(8);
   const [schoolYear, setSchoolYear] = useState<SchoolYear>('2.º ano');
@@ -141,6 +161,7 @@ const NewStudentForm: React.FC<{
     try {
       const created = await db.createStudent({
         name: name.trim(),
+        username: username.trim() || undefined,
         turma: turma.trim(),
         age,
         schoolYear,
@@ -149,9 +170,9 @@ const NewStudentForm: React.FC<{
         startDate: todayLocal(),
         observations: '',
       });
-      onCreated(created.id);
+      onCreated(created.student.id, created.credentials);
     } catch (err) {
-      setError(errorMessage(err));
+      setError(formatCreateStudentError(err));
       setBusy(false);
     }
   };
@@ -159,10 +180,10 @@ const NewStudentForm: React.FC<{
   return (
     <Card
       title="Novo aluno"
-      subtitle="O aluno passa a aparecer na página inicial para escolher o seu perfil. O plano começa com as competências do perfil de intervenção."
+      subtitle="Ao criar o aluno, é gerado automaticamente um nome de utilizador (nickname) e uma palavra-passe para o aluno entrar na plataforma."
     >
       <form onSubmit={submit} className="space-y-4">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 items-end">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 items-end">
           <Field label="Nome">
             <input
               className="field"
@@ -170,6 +191,17 @@ const NewStudentForm: React.FC<{
               autoFocus
               value={name}
               onChange={(e) => setName(e.target.value)}
+            />
+          </Field>
+          <Field
+            label="Nickname (opcional)"
+            hint="Se deixar vazio, é gerado automaticamente a partir do nome."
+          >
+            <input
+              className="field"
+              placeholder="Automático (ex.: maria.silva)"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
             />
           </Field>
           <Field label="Turma">

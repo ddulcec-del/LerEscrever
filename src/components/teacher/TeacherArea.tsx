@@ -8,6 +8,7 @@ import type {
   InterventionFieldDefinition,
   PedagogicalActivity,
   Professor,
+  StudentCredentials,
   StudentProfile,
 } from '../../types/pedagogical';
 import { AdminTab } from './AdminTab';
@@ -46,6 +47,13 @@ export const TeacherArea: React.FC<TeacherAreaProps> = (props) => {
 
   if (session === undefined) return <Loading />;
   if (!session) return <TeacherLogin />;
+  if (session.user.userType === 'student') {
+    return (
+      <TeacherLogin
+        studentNotice={`A sessão atual pertence ao aluno "${session.user.username ?? ''}". Entre com uma conta de professora ou administradora para continuar.`}
+      />
+    );
+  }
   return (
     <ProfessorGate
       key={session.user.id}
@@ -101,6 +109,10 @@ const TeacherWorkspace: React.FC<TeacherAreaProps & { professor: Professor }> = 
 }) => {
   const [section, setSection] = useState<Section>('alunos');
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
+  const [createdStudentCreds, setCreatedStudentCreds] = useState<{
+    studentId: string;
+    credentials: StudentCredentials;
+  } | null>(null);
   const [showPasswordForm, setShowPasswordForm] = useState(false);
   const [data, setData] = useState<TeacherData | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -203,6 +215,7 @@ const TeacherWorkspace: React.FC<TeacherAreaProps & { professor: Professor }> = 
         onChange={(s) => {
           setSection(s);
           setSelectedStudentId(null);
+          setCreatedStudentCreds(null);
         }}
       />
 
@@ -222,16 +235,27 @@ const TeacherWorkspace: React.FC<TeacherAreaProps & { professor: Professor }> = 
             key={selectedStudent.id}
             student={selectedStudent}
             data={data}
-            onBack={() => setSelectedStudentId(null)}
+            createdCredentials={
+              createdStudentCreds?.studentId === selectedStudent.id
+                ? createdStudentCreds.credentials
+                : undefined
+            }
+            onDismissCredentials={() => setCreatedStudentCreds(null)}
+            onBack={() => {
+              setSelectedStudentId(null);
+              setCreatedStudentCreds(null);
+            }}
             onChanged={reload}
             onDeleted={() => {
               setSelectedStudentId(null);
+              setCreatedStudentCreds(null);
               reload();
             }}
             onOpenAdmin={
               isAdmin
                 ? () => {
                     setSelectedStudentId(null);
+                    setCreatedStudentCreds(null);
                     setSection('admin');
                   }
                 : undefined
@@ -240,9 +264,13 @@ const TeacherWorkspace: React.FC<TeacherAreaProps & { professor: Professor }> = 
         ) : (
           <StudentList
             data={data}
-            onOpen={setSelectedStudentId}
-            onCreated={async (id) => {
+            onOpen={(id) => {
+              setCreatedStudentCreds(null);
+              setSelectedStudentId(id);
+            }}
+            onCreated={async (id, credentials) => {
               await reload();
+              setCreatedStudentCreds({ studentId: id, credentials });
               setSelectedStudentId(id);
             }}
           />

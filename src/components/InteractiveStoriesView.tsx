@@ -26,10 +26,9 @@ import { Doodle } from './Sketch';
 interface InteractiveStoriesViewProps {
   audioEnabled: boolean;
   highlightKeywords: boolean;
-  student?: StudentProfile;
-  students: StudentProfile[];
+  student?: StudentProfile | null;
   results: ActivityResult[];
-  onPickStudent: (id: string) => void;
+  onStudentLogin: (student: StudentProfile) => void;
   /** Saves the handed-in story; rejects if it couldn't be saved. */
   onSubmit: (result: Omit<ActivityResult, 'id' | 'date'>) => Promise<void>;
 }
@@ -38,9 +37,8 @@ export const InteractiveStoriesView: React.FC<InteractiveStoriesViewProps> = ({
   audioEnabled,
   highlightKeywords,
   student,
-  students,
   results,
-  onPickStudent,
+  onStudentLogin,
   onSubmit,
 }) => {
   const [selectedStory, setSelectedStory] = useState<InteractiveStory>(
@@ -411,9 +409,8 @@ export const InteractiveStoriesView: React.FC<InteractiveStoriesViewProps> = ({
 
         {!student ? (
           <ProfilePicker
-            students={students}
-            onPick={onPickStudent}
-            title="Quem leu esta história?"
+            onLoggedIn={onStudentLogin}
+            title="Entra com a tua conta para entregar a história"
           />
         ) : submitState === 'sent' ? (
           <div role="status" className="flex items-center gap-3">

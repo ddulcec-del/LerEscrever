@@ -7,6 +7,7 @@ import type {
   GlossaryEntry,
   InitialAssessment,
   SessionRecord,
+  StudentCredentials,
   StudentProfile,
 } from '../../types/pedagogical';
 import { computePoints } from '../../utils/progress';
@@ -39,6 +40,8 @@ export interface StudentRecords {
 interface StudentDetailProps {
   student: StudentProfile;
   data: TeacherData;
+  createdCredentials?: StudentCredentials;
+  onDismissCredentials?: () => void;
   onBack: () => void;
   onChanged: () => Promise<void> | void;
   onDeleted: () => void;
@@ -48,6 +51,8 @@ interface StudentDetailProps {
 export const StudentDetail: React.FC<StudentDetailProps> = ({
   student,
   data,
+  createdCredentials,
+  onDismissCredentials,
   onBack,
   onChanged,
   onDeleted,
@@ -99,6 +104,7 @@ export const StudentDetail: React.FC<StudentDetailProps> = ({
             {student.name}
           </div>
           <div className="label-print mt-2">
+            {student.username ? `@${student.username} · ` : ''}
             {student.schoolYear}
             {student.turma ? ` · Turma ${student.turma}` : ''} · {student.age} anos ·{' '}
             {INTERVENTION_PROFILES[student.profile].shortTitle} · Nível{' '}
@@ -134,6 +140,8 @@ export const StudentDetail: React.FC<StudentDetailProps> = ({
           student={student}
           interventionFields={data.interventionFields}
           resultsCount={results.length}
+          createdCredentials={createdCredentials}
+          onDismissCredentials={onDismissCredentials}
           onSaved={onChanged}
           onDeleted={onDeleted}
           onOpenAdmin={onOpenAdmin}

@@ -33,7 +33,9 @@ function formatAuthError(err: unknown): string {
   return msg;
 }
 
-export const TeacherLogin: React.FC = () => {
+export const TeacherLogin: React.FC<{ studentNotice?: string }> = ({
+  studentNotice,
+}) => {
   const [initialized, setInitialized] = useState<boolean | null>(null);
   const [initError, setInitError] = useState<string | null>(null);
 
@@ -116,6 +118,12 @@ export const TeacherLogin: React.FC = () => {
           Área da Professora
         </h1>
       </div>
+
+      {studentNotice && (
+        <p className="border-l-4 border-pen bg-pen/10 px-4 py-2.5 text-sm text-ink">
+          {studentNotice}
+        </p>
+      )}
 
       {db.isDemoMode && (
         <p className="border-l-4 border-pencil bg-pencil/20 px-4 py-2.5 text-sm text-ink">

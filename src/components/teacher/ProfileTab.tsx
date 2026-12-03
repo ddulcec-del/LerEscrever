@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
+import { Check, Copy, KeyRound } from 'lucide-react';
 import { INTERVENTION_PROFILES } from '../../data/curriculumData';
 import * as db from '../../lib/db';
 import type {
   InterventionFieldDefinition,
   InterventionProfile,
   SchoolYear,
+  StudentCredentials,
   StudentProfile,
 } from '../../types/pedagogical';
 import { CustomInterventionFields } from './CustomInterventionFields';
@@ -16,6 +18,8 @@ interface ProfileTabProps {
   student: StudentProfile;
   interventionFields: InterventionFieldDefinition[];
   resultsCount: number;
+  createdCredentials?: StudentCredentials;
+  onDismissCredentials?: () => void;
   onSaved: () => Promise<void> | void;
   onDeleted: () => void;
   onOpenAdmin?: () => void;
@@ -26,6 +30,8 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
   student,
   interventionFields,
   resultsCount,
+  createdCredentials,
+  onDismissCredentials,
   onSaved,
   onDeleted,
   onOpenAdmin,
@@ -54,15 +60,91 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
     });
   };
 
+  const [copied, setCopied] = useState(false);
+
+  const copyCredentials = async () => {
+    if (!createdCredentials) return;
+    const text = `Aluno: ${student.name}\nNome de utilizador (nickname): ${createdCredentials.username}\nPalavra-passe: ${createdCredentials.password}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2500);
+    } catch {
+      // Clipboard blocked in some embedded frames; credentials remain selectable below.
+    }
+  };
+
   return (
     <div className="space-y-6">
+      {createdCredentials && (
+        <Card
+          title="Credenciais do aluno criadas automaticamente"
+          className="border-pen! bg-pencil/15!"
+          actions={
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                className="btn btn-pencil btn-sm"
+                onClick={copyCredentials}
+              >
+                {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                {copied ? 'Copiado' : 'Copiar credenciais'}
+              </button>
+              {onDismissCredentials && (
+                <button
+                  type="button"
+                  className="btn btn-paper btn-sm"
+                  onClick={onDismissCredentials}
+                >
+                  Fechar
+                </button>
+              )}
+            </div>
+          }
+        >
+          <div className="space-y-3">
+            <p className="text-sm text-ink">
+              Partilhe estes dados com <strong>{student.name}</strong> ou com o
+              encarregado de educação para entrar na plataforma. Por segurança, a
+              palavra-passe inicial não volta a ser apresentada depois de fechar
+              este aviso.
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="border-2 border-ink rounded-[2px] bg-sheet px-3.5 py-2.5">
+                <div className="label-print">Nome de utilizador (nickname)</div>
+                <div className="mt-1 flex items-center gap-2 font-mono text-lg font-bold text-ink select-all">
+                  {createdCredentials.username}
+                </div>
+              </div>
+              <div className="border-2 border-ink rounded-[2px] bg-sheet px-3.5 py-2.5">
+                <div className="label-print">Palavra-passe inicial</div>
+                <div className="mt-1 flex items-center gap-2 font-mono text-lg font-bold text-pen select-all">
+                  <KeyRound className="w-4 h-4 shrink-0" />
+                  {createdCredentials.password}
+                </div>
+              </div>
+            </div>
+          </div>
+        </Card>
+      )}
+
       <Card
         title="Ficha do aluno"
-        subtitle="O nome, o ano e a turma aparecem na página inicial, onde o aluno escolhe o seu perfil."
+        subtitle="O aluno entra na plataforma com o seu nome de utilizador (nickname) e palavra-passe."
       >
         <form onSubmit={save} className="space-y-4">
           <ReadOnlyFields>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              <Field
+                label="Nome de utilizador (nickname)"
+                hint="Usado pelo aluno para iniciar sessão."
+              >
+                <input
+                  className="field bg-paper/80 font-mono"
+                  readOnly
+                  value={student.username || '—'}
+                />
+              </Field>
               <Field label="Nome">
                 <input
                   className="field"

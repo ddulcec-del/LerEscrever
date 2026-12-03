@@ -17,9 +17,14 @@ import type {
   StudentProfile,
 } from '../types/pedagogical';
 
-/** Who is signed in to the teacher area. */
+/** Who is signed in to the teacher or student area. */
 export interface Session {
-  user: { id: string; username?: string; displayName?: string };
+  user: {
+    id: string;
+    username?: string;
+    displayName?: string;
+    userType?: 'staff' | 'student';
+  };
 }
 
 interface StoredCredential {
@@ -63,6 +68,7 @@ interface Store {
   adminUid?: string;
   professors?: Professor[];
   credentials?: StoredCredential[];
+  studentCredentials?: StoredCredential[];
   interventionFields?: InterventionFieldDefinition[];
   students: StudentProfile[];
   plans: IndividualPlan[];
@@ -105,27 +111,68 @@ function validateUsername(raw: string): string {
   return u;
 }
 
-/** First visit: the original exercises and one example student. */
+const PASSWORD_WORDS = [
+  'bola',
+  'casa',
+  'dado',
+  'fada',
+  'flor',
+  'gato',
+  'lago',
+  'leao',
+  'mala',
+  'pato',
+  'pino',
+  'rato',
+  'sapo',
+  'vela',
+];
+
+function randomInt(max: number): number {
+  if (typeof crypto !== 'undefined' && 'getRandomValues' in crypto) {
+    const arr = new Uint32Array(1);
+    crypto.getRandomValues(arr);
+    return arr[0] % max;
+  }
+  return Math.floor(Math.random() * max);
+}
+
+function generateFriendlyPassword(): string {
+  const word = PASSWORD_WORDS[randomInt(PASSWORD_WORDS.length)];
+  const digits = String(1000 + randomInt(9000));
+  return `${word}${digits}`;
+}
+
+function generateStudentUsername(
+  name: string,
+  takenUsernames: Set<string>
+): string {
+  const ascii = name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '.')
+    .replace(/\.+/g, '.')
+    .replace(/^\.|\.$/g, '');
+  const base = (ascii.length >= 2 ? ascii : `aluno${ascii}`).slice(0, 48);
+  let candidate = base;
+  let counter = 2;
+  while (takenUsernames.has(candidate)) {
+    candidate = `${base}${counter}`;
+    counter += 1;
+  }
+  return candidate;
+}
+
+/** First visit: initial exercises and empty user lists ready for admin/teacher setup. */
 async function seed(): Promise<Store> {
-  const tiago: StudentProfile = {
-    id: uuid(),
-    name: 'Tiago',
-    turma: '2.º A',
-    age: 8,
-    schoolYear: '2.º ano',
-    profile: 'perfil3',
-    customInterventionFields: {},
-    startDate: now().slice(0, 10),
-    observations:
-      'Aluno de exemplo. Gosta de histórias sobre animais.',
-    active: true,
-  };
   return {
     professors: [],
     credentials: [],
+    studentCredentials: [],
     interventionFields: [],
-    students: [tiago],
-    plans: [defaultPlan(tiago)],
+    students: [],
+    plans: [],
     assessments: [],
     sessions: [],
     reports: [],
@@ -145,6 +192,7 @@ async function db(): Promise<Store> {
           const parsed = JSON.parse(raw) as Store;
           if (!parsed.professors) parsed.professors = [];
           if (!parsed.credentials) parsed.credentials = [];
+          if (!parsed.studentCredentials) parsed.studentCredentials = [];
           if (!parsed.interventionFields) parsed.interventionFields = [];
           return parsed;
         }
@@ -218,7 +266,21 @@ export function resetDemo() {
 const listeners = new Set<(s: Session | null) => void>();
 
 const fakeSession = (prof: Professor): Session => ({
-  user: { id: prof.id, username: prof.username, displayName: prof.displayName },
+  user: {
+    id: prof.id,
+    username: prof.username,
+    displayName: prof.displayName,
+    userType: 'staff',
+  },
+});
+
+const fakeStudentSession = (student: StudentProfile): Session => ({
+  user: {
+    id: student.id,
+    username: student.username,
+    displayName: student.name,
+    userType: 'student',
+  },
 });
 
 function currentUserId(): string | null {
@@ -297,6 +359,32 @@ export async function signInWithUsernamePassword(
   return sess;
 }
 
+export async function signInStudentWithUsernamePassword(
+  username: string,
+  password: string
+): Promise<Session> {
+  const clean = validateUsername(username);
+  const s = await db();
+  const student = s.students.find(
+    (st) => st.username === clean && st.active !== false
+  );
+  if (!student) {
+    throw new Error('Nome de utilizador ou palavra-passe incorretos.');
+  }
+  const cred = (s.studentCredentials ?? []).find((c) => c.profId === student.id);
+  if (!cred) {
+    throw new Error('Nome de utilizador ou palavra-passe incorretos.');
+  }
+  const attempted = await hashPassword(password, cred.salt);
+  if (attempted !== cred.passwordHash) {
+    throw new Error('Nome de utilizador ou palavra-passe incorretos.');
+  }
+  localStorage.setItem(SESSION_KEY, student.id);
+  const sess = fakeStudentSession(student);
+  listeners.forEach((cb) => cb(sess));
+  return sess;
+}
+
 export async function changeOwnPassword(
   currentPassword: string,
   newPassword: string
@@ -327,8 +415,13 @@ export async function signOut() {
 }
 
 export async function getSession(): Promise<Session | null> {
-  const prof = await currentProfessor();
-  return prof ? fakeSession(prof) : null;
+  const id = currentUserId();
+  if (!id) return null;
+  const s = await db();
+  const prof = (s.professors ?? []).find((p) => p.id === id && p.active);
+  if (prof) return fakeSession(prof);
+  const student = s.students.find((st) => st.id === id && st.active !== false);
+  return student ? fakeStudentSession(student) : null;
 }
 
 export async function getProfessor(userId: string): Promise<Professor | null> {
@@ -453,6 +546,13 @@ export async function deleteInterventionField(id: string): Promise<void> {
 
 // -------------------------------------------------------------- students
 
+export async function getStudent(studentId: string): Promise<StudentProfile | null> {
+  const st = (await db()).students.find(
+    (s) => s.id === studentId && s.active !== false
+  );
+  return st ? clone(st) : null;
+}
+
 export async function listStudents(): Promise<StudentProfile[]> {
   return clone((await db()).students).sort((a, b) =>
     a.name.localeCompare(b.name, 'pt')
@@ -460,14 +560,31 @@ export async function listStudents(): Promise<StudentProfile[]> {
 }
 
 export async function createStudent(
-  s: Omit<StudentProfile, 'id'>
-): Promise<StudentProfile> {
-  const student = { ...s, id: uuid() };
+  s: Omit<StudentProfile, 'id' | 'username'> & { username?: string }
+): Promise<{ student: StudentProfile; credentials: { username: string; password: string } }> {
+  const store = await db();
+  const taken = new Set(store.students.map((st) => st.username).filter(Boolean));
+  const username = s.username
+    ? validateUsername(s.username)
+    : generateStudentUsername(s.name, taken);
+  const password = generateFriendlyPassword();
+  const id = uuid();
+  const salt = uuid();
+  const passwordHash = await hashPassword(password, salt);
+
+  const student: StudentProfile = { ...s, id, username, active: true };
   await update((d) => {
     d.students.push(student);
     d.plans.push(defaultPlan(student));
+    d.studentCredentials = [
+      ...(d.studentCredentials ?? []),
+      { profId: id, salt, passwordHash },
+    ];
   });
-  return clone(student);
+  return {
+    student: clone(student),
+    credentials: { username, password },
+  };
 }
 
 export async function updateStudent(s: StudentProfile) {
@@ -479,6 +596,9 @@ export async function updateStudent(s: StudentProfile) {
 export async function deleteStudent(id: string) {
   await adminUpdate((d) => {
     d.students = d.students.filter((x) => x.id !== id);
+    d.studentCredentials = (d.studentCredentials ?? []).filter(
+      (c) => c.profId !== id
+    );
     d.plans = d.plans.filter((x) => x.studentId !== id);
     d.assessments = d.assessments.filter((x) => x.studentId !== id);
     d.sessions = d.sessions.filter((x) => x.studentId !== id);

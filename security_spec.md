@@ -4,13 +4,16 @@
 
 1. **Identity & Privilege Integrity**:
    - Staff authenticate with username + password via Firebase Auth (UID-anchored in `/professors/{uid}`).
+   - Students automatically receive a username (nickname) + password account upon creation, anchored at `/students/{uid}`, and sign in with username + password.
    - One-time first-run bootstrap creates `/system/authMeta` (`initialized: true`, `adminUid: request.auth.uid`) atomically with the primary administrator document `/professors/{uid}` (`role: 'admin'`). Once `/system/authMeta` exists, no self-registration is possible; only an active admin can create new professors.
    - Teachers (`role == 'teacher'`) cannot elevate themselves to `admin`, cannot modify `/professors`, and cannot modify `/interventionFields`.
    - Teachers CANNOT delete `/students` or `/results` (only `isAdmin()` can delete students or reset student progress).
    - Teachers CAN create, update, and delete `/activities` (exercises), and CAN create/update `/students`, `/plans`, `/assessments`, `/sessions`, `/reports`.
    - Read-only auditors (`role == 'auditor'`) can read staff data but cannot write any document.
-2. **Staff Data Isolation**:
+2. **Data Isolation**:
    - `/professors` is readable ONLY by `isAdmin()` or the owner (`profId == request.auth.uid`). Public/unauthenticated users cannot read or list `/professors`.
+   - `/students` can only be listed by active staff (`isStaff()`), and each `/students/{uid}` document is readable only by `isStaff()` or that student (`request.auth.uid == studentId`).
+   - `/plans/{studentId}`, `/results`, and `/glossary` are restricted to `isStaff()` or the authenticated student owner (`studentId == request.auth.uid`).
    - `/assessments`, `/sessions`, and `/reports` contain pedagogical/clinical notes and are accessible ONLY to active staff (`isStaff()`).
 3. **Referential & Schema Integrity**:
    - All document IDs match `^[a-zA-Z0-9_\-]+$` (max 128 chars).

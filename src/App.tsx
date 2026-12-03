@@ -29,10 +29,9 @@ import { speakPt } from './utils/speech';
 import { monthName } from './utils/months';
 import { computeMedals, computePoints } from './utils/progress';
 
-// Per-device preferences; the app's data is in lib/localDb.ts (also in
-// this browser).
+// Per-device accessibility preferences; student and staff sessions are
+// managed by Firebase Auth (or localDb session in offline mode).
 const STORAGE_KEYS = {
-  ACTIVE_STUDENT: 'leb_active_student_v2',
   ACCESSIBILITY: 'leb_accessibility_v1',
 };
 
@@ -76,17 +75,13 @@ export default function App() {
   const [activeSection, setActiveSection] = useState<NavSectionId>('inicio');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  // App data (lib/localDb.ts)
-  const [students, setStudents] = useState<StudentProfile[]>([]);
+  // App data & active student session
+  const [activeStudent, setActiveStudent] = useState<StudentProfile | null>(null);
+  const [sessionChecked, setSessionChecked] = useState(false);
   const [activities, setActivities] = useState<PedagogicalActivity[]>([]);
   const [loading, setLoading] = useState(true);
-  const [loadedOnce, setLoadedOnce] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // The student using this device
-  const [activeStudentId, setActiveStudentId] = useState<string | null>(() =>
-    loadFromStorage<string | null>(STORAGE_KEYS.ACTIVE_STUDENT, null)
-  );
   const [plan, setPlan] = useState<IndividualPlan | null>(null);
   const [studentResults, setStudentResults] = useState<ActivityResult[]>([]);
   const [glossary, setGlossary] = useState<GlossaryEntry[]>([]);
@@ -99,7 +94,7 @@ export default function App() {
 
   const [runningActivity, setRunningActivity] =
     useState<PedagogicalActivity | null>(null);
-  // Activity chosen before a profile was picked: asks "Quem vai jogar?" first.
+  // Activity chosen before logging in: asks the student to sign in first.
   const [pendingActivity, setPendingActivity] =
     useState<PedagogicalActivity | null>(null);
 
@@ -110,17 +105,12 @@ export default function App() {
     DifficultyLevel | 'Todos'
   >('Todos');
 
-  const activeStudent = students.find((s) => s.id === activeStudentId);
+  const activeStudentId = activeStudent?.id ?? null;
 
   const loadShared = useCallback(async () => {
     try {
-      const [s, a] = await Promise.all([
-        db.listStudents(),
-        db.listActivities(),
-      ]);
-      setStudents(s);
+      const a = await db.listActivities();
       setActivities(a);
-      setLoadedOnce(true);
       setNotice(null);
     } catch (e) {
       setNotice(`Não foi possível carregar os dados: ${errorMessage(e)}`);
@@ -129,21 +119,32 @@ export default function App() {
     }
   }, []);
 
+  const syncStudentFromSession = useCallback(async (session: db.Session | null) => {
+    if (!session || session.user.userType !== 'student') {
+      setActiveStudent(null);
+      setSessionChecked(true);
+      return;
+    }
+    try {
+      const student = await db.getStudent(session.user.id);
+      setActiveStudent(student);
+    } catch {
+      setActiveStudent(null);
+    } finally {
+      setSessionChecked(true);
+    }
+  }, []);
+
   useEffect(() => {
     loadShared();
   }, [loadShared]);
 
-  // A profile deleted by the teacher is forgotten on this device (only after
-  // a successful load, so a network error doesn't log the student out).
   useEffect(() => {
-    if (loadedOnce && activeStudentId && !activeStudent) {
-      setActiveStudentId(null);
-    }
-  }, [loadedOnce, activeStudentId, activeStudent]);
-
-  useEffect(() => {
-    saveToStorage(STORAGE_KEYS.ACTIVE_STUDENT, activeStudentId);
-  }, [activeStudentId]);
+    db.getSession().then(syncStudentFromSession);
+    return db.onAuthChange((sess) => {
+      syncStudentFromSession(sess);
+    });
+  }, [syncStudentFromSession]);
 
   useEffect(() => {
     if (!activeStudentId) {
@@ -197,6 +198,7 @@ export default function App() {
     // Leaving the teacher area: pick up whatever she changed.
     if (activeSection === 'professora' && id !== 'professora') {
       loadShared();
+      db.getSession().then(syncStudentFromSession);
       setStudentDataVersion((v) => v + 1);
     }
     setActiveSection(id);
@@ -212,13 +214,20 @@ export default function App() {
     }
   };
 
-  const handlePickStudent = (id: string) => {
-    setActiveStudentId(id);
-    const picked = students.find((s) => s.id === id);
-    if (picked) greet(picked.name);
+  const handleStudentLoggedIn = (student: StudentProfile) => {
+    setActiveStudent(student);
+    greet(student.name);
     if (pendingActivity) {
       setRunningActivity(pendingActivity);
       setPendingActivity(null);
+    }
+  };
+
+  const handleStudentSignOut = async () => {
+    try {
+      await db.signOut();
+    } finally {
+      setActiveStudent(null);
     }
   };
 
@@ -288,9 +297,8 @@ export default function App() {
   const pickerPanel = (title?: string) => (
     <div className="sheet bg-sheet border border-edge p-6 max-w-2xl">
       <ProfilePicker
-        students={students}
-        loading={loading}
-        onPick={handlePickStudent}
+        loading={loading || !sessionChecked}
+        onLoggedIn={handleStudentLoggedIn}
         title={title}
       />
     </div>
@@ -448,12 +456,11 @@ export default function App() {
           <main className="flex-1">
             <Landing
               activeStudent={activeStudent}
-              students={students}
-              studentsLoading={loading}
+              studentLoading={loading || !sessionChecked}
               studentResults={studentResults}
               audioEnabled={accessibility.audioEnabled}
-              onPickStudent={handlePickStudent}
-              onChangeStudent={() => setActiveStudentId(null)}
+              onStudentLogin={handleStudentLoggedIn}
+              onChangeStudent={handleStudentSignOut}
               onSpeakWelcome={() => activeStudent && greet(activeStudent.name)}
               onNavigate={handleNavSelect}
             />
@@ -541,24 +548,24 @@ export default function App() {
 
                       <button
                         type="button"
-                        onClick={() => setActiveStudentId(null)}
+                        onClick={handleStudentSignOut}
                         className="mt-3 text-xs font-semibold text-ink-soft underline underline-offset-4 hover:text-ink"
                       >
-                        Mudar de aluno
+                        Sair da conta
                       </button>
                     </div>
                   ) : (
                     <div className="sketch px-4 pt-3 pb-4 space-y-2">
                       <span className="label-print">Aluno(a)</span>
                       <p className="text-sm text-ink-soft">
-                        Ainda não escolheste o teu perfil.
+                        Ainda não entraste com a tua conta.
                       </p>
                       <button
                         type="button"
                         onClick={() => handleNavSelect('inicio')}
                         className="btn btn-pen btn-sm"
                       >
-                        Escolher perfil
+                        Entrar
                       </button>
                     </div>
                   )}
@@ -568,13 +575,13 @@ export default function App() {
             </aside>
 
             <main className="flex-1 min-w-0">
-          {loading && (
+          {(loading || !sessionChecked) && (
             <p className="hand text-3xl text-ink-soft">A carregar…</p>
           )}
 
           {/* 2. O MEU PERCURSO */}
-          {activeSection === 'percurso' && !loading && !activeStudent &&
-            pickerPanel('Quem és tu? Escolhe o teu perfil para veres o teu percurso.')}
+          {activeSection === 'percurso' && !loading && sessionChecked && !activeStudent &&
+            pickerPanel('Entra com a tua conta para veres o teu percurso.')}
           {activeSection === 'percurso' && activeStudent && (
             <div className="space-y-8">
               <div className="flex flex-wrap items-end justify-between gap-4">
@@ -781,9 +788,8 @@ export default function App() {
               audioEnabled={accessibility.audioEnabled}
               highlightKeywords={accessibility.highlightKeywords}
               student={activeStudent}
-              students={students}
               results={studentResults}
-              onPickStudent={handlePickStudent}
+              onStudentLogin={handleStudentLoggedIn}
               onSubmit={async (res) => {
                 const saved = await db.addResult(res);
                 setStudentResults((prev) => [saved, ...prev]);
@@ -800,8 +806,8 @@ export default function App() {
           )}
 
           {/* 12. O MEU PROGRESSO */}
-          {activeSection === 'progresso' && !loading && !activeStudent &&
-            pickerPanel('Quem és tu? Escolhe o teu perfil para veres o teu progresso.')}
+          {activeSection === 'progresso' && !loading && sessionChecked && !activeStudent &&
+            pickerPanel('Entra com a tua conta para veres o teu progresso.')}
           {activeSection === 'progresso' && activeStudent && (
             <StudentProgressView
               student={activeStudent}
@@ -863,9 +869,8 @@ export default function App() {
               </button>
             </div>
             <ProfilePicker
-              students={students}
-              onPick={handlePickStudent}
-              title="Quem vai jogar?"
+              onLoggedIn={handleStudentLoggedIn}
+              title="Entra com a tua conta para jogar"
             />
           </div>
         </div>

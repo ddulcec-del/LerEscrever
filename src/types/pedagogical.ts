@@ -72,6 +72,7 @@ export interface InterventionFieldDefinition {
 /** Identity of a student. What they work on lives in their IndividualPlan. */
 export interface StudentProfile {
   id: string;
+  username: string;
   name: string;
   turma: string;
   age: number;
@@ -81,6 +82,11 @@ export interface StudentProfile {
   startDate: string;
   observations: string;
   active?: boolean;
+}
+
+export interface StudentCredentials {
+  username: string;
+  password: string;
 }
 
 export interface ActivityResult {
