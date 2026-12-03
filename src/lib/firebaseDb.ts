@@ -442,6 +442,122 @@ export async function signInStudentWithUsernamePassword(
   return s;
 }
 
+/**
+ * Unified sign-in: detects automatically from username + password whether the
+ * account belongs to the administrator, a professor, or a student.
+ */
+export async function signInUnified(
+  username: string,
+  password: string
+): Promise<Session> {
+  const cleanUsername = validateUsername(username);
+  if (!password) {
+    throw new Error('Introduza a palavra-passe.');
+  }
+  const fbAuth = getFbAuth();
+  const db = getDb();
+  const staffEmail = usernameToAuthEmail(cleanUsername);
+
+  try {
+    const cred = await signInWithEmailAndPassword(fbAuth, staffEmail, password);
+    if (ADMIN_USERNAMES.has(cleanUsername)) {
+      const metaSnap = await getDoc(doc(db, 'system', 'authMeta'));
+      if (!metaSnap.exists()) {
+        try {
+          await ensureInitialAdminDocs(cred.user.uid, cleanUsername);
+        } catch (e) {
+          await fbSignOut(fbAuth).catch(() => {});
+          handleFirestoreError(e, OperationType.WRITE, `professors/${cred.user.uid}`);
+        }
+      }
+    }
+    const prof = await getProfessor(cred.user.uid);
+    if (!prof) {
+      await fbSignOut(fbAuth).catch(() => {});
+      throw new Error(
+        'Esta conta não tem acesso ativo. Peça ajuda à administradora.'
+      );
+    }
+    const s = userToSession(cred.user);
+    if (!s) throw new Error('Falha ao iniciar sessão.');
+    return s;
+  } catch (staffErr) {
+    const msg = staffErr instanceof Error ? staffErr.message : String(staffErr);
+    const isAuthFailure =
+      msg.includes('auth/user-not-found') ||
+      msg.includes('auth/invalid-credential') ||
+      msg.includes('auth/wrong-password');
+    if (!isAuthFailure) {
+      throw staffErr;
+    }
+
+    const metaSnap = await getDoc(doc(db, 'system', 'authMeta'));
+    if (!metaSnap.exists() && ADMIN_USERNAMES.has(cleanUsername)) {
+      if (password.length < 8) {
+        throw new Error('A palavra-passe deve ter pelo menos 8 caracteres.');
+      }
+      let cred;
+      try {
+        cred = await createUserWithEmailAndPassword(fbAuth, staffEmail, password);
+      } catch (createErr) {
+        const createMsg =
+          createErr instanceof Error ? createErr.message : String(createErr);
+        if (createMsg.includes('auth/email-already-in-use')) {
+          throw new Error('Nome de utilizador ou palavra-passe incorretos.');
+        }
+        throw createErr;
+      }
+      try {
+        await ensureInitialAdminDocs(cred.user.uid, cleanUsername);
+      } catch (writeErr) {
+        await fbSignOut(fbAuth).catch(() => {});
+        handleFirestoreError(
+          writeErr,
+          OperationType.WRITE,
+          `professors/${cred.user.uid}`
+        );
+      }
+      const s = userToSession(cred.user);
+      if (!s) throw new Error('Falha ao iniciar sessão.');
+      return s;
+    }
+
+    try {
+      const studentCred = await signInWithEmailAndPassword(
+        fbAuth,
+        studentUsernameToAuthEmail(cleanUsername),
+        password
+      );
+      const student = await getStudent(studentCred.user.uid);
+      if (!student) {
+        await fbSignOut(fbAuth).catch(() => {});
+        throw new Error(
+          'Esta conta de aluno não está ativa. Pede ajuda à tua professora.'
+        );
+      }
+      const s = userToSession(studentCred.user);
+      if (!s) throw new Error('Falha ao iniciar sessão.');
+      return s;
+    } catch (studentErr) {
+      const sMsg =
+        studentErr instanceof Error ? studentErr.message : String(studentErr);
+      const isStudentAuthFailure =
+        sMsg.includes('auth/user-not-found') ||
+        sMsg.includes('auth/invalid-credential') ||
+        sMsg.includes('auth/wrong-password');
+      if (!isStudentAuthFailure) {
+        throw studentErr;
+      }
+      if (!metaSnap.exists()) {
+        throw new Error(
+          'Nome de utilizador ou palavra-passe incorretos. Se é a primeira utilização, a administradora (dulce.lopes) deve entrar primeiro.'
+        );
+      }
+      throw new Error('Nome de utilizador ou palavra-passe incorretos.');
+    }
+  }
+}
+
 export async function changeOwnPassword(
   currentPassword: string,
   newPassword: string

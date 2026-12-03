@@ -43,12 +43,6 @@ const GROUPS: {
       { id: 'progresso', label: 'O meu progresso', doodle: 'medal' },
     ],
   },
-  {
-    id: 'gestao',
-    label: 'Gestão pedagógica',
-    color: 'var(--color-ink)',
-    links: [{ id: 'professora', label: 'Área da professora', doodle: 'apple' }],
-  },
 ];
 
 const itemClass = (active: boolean) =>

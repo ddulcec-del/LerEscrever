@@ -44,7 +44,7 @@ export const TeacherLogin: React.FC<{ studentNotice?: string }> = ({
     setError(null);
     setBusy(true);
     try {
-      await db.signInWithUsernamePassword(username, password);
+      await db.signInUnified(username, password);
     } catch (err) {
       setError(formatAuthError(err));
     } finally {

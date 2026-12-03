@@ -48,6 +48,7 @@ export {
   saveSession,
   setActivityPublished,
   signInStudentWithUsernamePassword,
+  signInUnified,
   signInWithUsernamePassword,
   signOut,
   updateProfessor,

@@ -15,6 +15,7 @@ interface LandingProps {
   studentResults: ActivityResult[];
   audioEnabled: boolean;
   onStudentLogin: (student: StudentProfile) => void;
+  onStaffLoggedIn?: () => void;
   onChangeStudent: () => void;
   onSpeakWelcome: () => void;
   onNavigate: (id: NavSectionId) => void;
@@ -88,6 +89,7 @@ export const Landing: React.FC<LandingProps> = ({
   studentResults,
   audioEnabled,
   onStudentLogin,
+  onStaffLoggedIn,
   onChangeStudent,
   onSpeakWelcome,
   onNavigate,
@@ -122,6 +124,7 @@ export const Landing: React.FC<LandingProps> = ({
                 <ProfilePicker
                   loading={studentLoading}
                   onLoggedIn={onStudentLogin}
+                  onStaffLoggedIn={onStaffLoggedIn}
                 />
               </div>
             ) : (
@@ -347,32 +350,6 @@ export const Landing: React.FC<LandingProps> = ({
               </span>
             </button>
           ))}
-        </div>
-      </section>
-
-      {/* ---------- Teacher ---------- */}
-      <section className="bg-ink text-paper">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-12 sm:py-14 flex flex-wrap items-center justify-between gap-8">
-          <div className="space-y-2 max-w-2xl">
-            <p className="hand text-3xl text-pencil -rotate-1 origin-left">
-              para a professora
-            </p>
-            <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-              Área da professora
-            </h2>
-            <p className="text-base opacity-80">
-              Perfis de alunos, avaliação inicial, plano individual, registo de
-              sessões e relatórios guardados de forma segura na nuvem (Firebase).
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => onNavigate('professora')}
-            className="btn btn-pencil !border-paper !shadow-[3px_3px_0_0_var(--color-paper)]"
-          >
-            Abrir a área da professora
-            <ArrowRight className="w-4 h-4" />
-          </button>
         </div>
       </section>
     </div>

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Menu, Play, UserCheck, X } from 'lucide-react';
+import { LogIn, LogOut, Menu, Play, UserCheck, X } from 'lucide-react';
 import { AccessibilityBar } from './components/AccessibilityBar';
 import { Landing } from './components/Landing';
 import { ProfilePicker } from './components/ProfilePicker';
@@ -75,7 +75,10 @@ export default function App() {
   const [activeSection, setActiveSection] = useState<NavSectionId>('inicio');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  // App data & active student session
+  // App data & active authenticated session (student or staff)
+  const [authSession, setAuthSession] = useState<db.Session | null | undefined>(
+    undefined
+  );
   const [activeStudent, setActiveStudent] = useState<StudentProfile | null>(null);
   const [sessionChecked, setSessionChecked] = useState(false);
   const [activities, setActivities] = useState<PedagogicalActivity[]>([]);
@@ -94,9 +97,10 @@ export default function App() {
 
   const [runningActivity, setRunningActivity] =
     useState<PedagogicalActivity | null>(null);
-  // Activity chosen before logging in: asks the student to sign in first.
+  // Activity chosen before logging in: asks the user to sign in first.
   const [pendingActivity, setPendingActivity] =
     useState<PedagogicalActivity | null>(null);
+  const [loginModalOpen, setLoginModalOpen] = useState(false);
 
   const [gameCompetencyFilter, setGameCompetencyFilter] = useState<
     CompetencyId | 'Todas'
@@ -126,15 +130,26 @@ export default function App() {
     }
   }, []);
 
-  const syncStudentFromSession = useCallback(async (session: db.Session | null) => {
-    if (!session || session.user.userType !== 'student') {
+  const syncFromSession = useCallback(async (session: db.Session | null) => {
+    setAuthSession(session);
+    if (!session) {
       setActiveStudent(null);
+      setSessionChecked(true);
+      return;
+    }
+    if (session.user.userType === 'staff') {
+      setActiveStudent(null);
+      setPendingActivity(null);
+      setLoginModalOpen(false);
       setSessionChecked(true);
       return;
     }
     try {
       const student = await db.getStudent(session.user.id);
       setActiveStudent(student);
+      if (student) {
+        setLoginModalOpen(false);
+      }
     } catch {
       setActiveStudent(null);
     } finally {
@@ -147,11 +162,11 @@ export default function App() {
   }, [loadShared]);
 
   useEffect(() => {
-    db.getSession().then(syncStudentFromSession);
+    db.getSession().then(syncFromSession);
     return db.onAuthChange((sess) => {
-      syncStudentFromSession(sess);
+      syncFromSession(sess);
     });
-  }, [syncStudentFromSession]);
+  }, [syncFromSession]);
 
   useEffect(() => {
     if (!activeStudentId) {
@@ -182,9 +197,10 @@ export default function App() {
     };
   }, [activeStudentId, studentDataVersion]);
 
-  // The teacher area is a separate workspace: no student menu, no reading
-  // aids, and the students' accessibility choices don't apply to it.
-  const onTeacher = activeSection === 'professora';
+  // The teacher/admin workspace is a separate view: no student menu, no
+  // reading aids, and the students' accessibility choices don't apply to it.
+  const isStaffSession = authSession?.user.userType === 'staff';
+  const onTeacher = isStaffSession || activeSection === 'professora';
 
   useEffect(() => {
     saveToStorage(STORAGE_KEYS.ACCESSIBILITY, accessibility);
@@ -205,7 +221,7 @@ export default function App() {
     // Leaving the teacher area: pick up whatever she changed.
     if (activeSection === 'professora' && id !== 'professora') {
       loadShared();
-      db.getSession().then(syncStudentFromSession);
+      db.getSession().then(syncFromSession);
       setStudentDataVersion((v) => v + 1);
     }
     setActiveSection(id);
@@ -223,6 +239,7 @@ export default function App() {
 
   const handleStudentLoggedIn = (student: StudentProfile) => {
     setActiveStudent(student);
+    setLoginModalOpen(false);
     greet(student.name);
     if (pendingActivity) {
       setRunningActivity(pendingActivity);
@@ -230,11 +247,25 @@ export default function App() {
     }
   };
 
-  const handleStudentSignOut = async () => {
+  const handleStaffLoggedIn = () => {
+    setLoginModalOpen(false);
+    setPendingActivity(null);
+    setMobileMenuOpen(false);
+    setActiveSection('professora');
+  };
+
+  const handleSignOut = async () => {
     try {
       await db.signOut();
     } finally {
+      setAuthSession(null);
       setActiveStudent(null);
+      setPendingActivity(null);
+      setRunningActivity(null);
+      if (activeSection === 'professora') {
+        setActiveSection('inicio');
+      }
+      loadShared();
     }
   };
 
@@ -306,6 +337,7 @@ export default function App() {
       <ProfilePicker
         loading={loading || !sessionChecked}
         onLoggedIn={handleStudentLoggedIn}
+        onStaffLoggedIn={handleStaffLoggedIn}
         title={title}
       />
     </div>
@@ -350,7 +382,7 @@ export default function App() {
             </div>
 
             {onTeacher ? (
-              <span className="hidden md:block label-print">Área da Professora</span>
+              <span className="hidden md:block label-print">Gestão Pedagógica</span>
             ) : (
             <nav
               aria-label="Navegação rápida"
@@ -372,22 +404,25 @@ export default function App() {
             )}
 
             <div className="flex items-center gap-3 shrink-0">
-              <button
-                type="button"
-                onClick={() =>
-                  handleNavSelect(
-                    activeSection === 'professora' ? 'inicio' : 'professora'
-                  )
-                }
-                className="btn btn-paper btn-sm whitespace-nowrap"
-              >
-                <span>
-                  <span className="hidden sm:inline">
-                    {activeSection === 'professora' ? 'Área do ' : 'Área da '}
-                  </span>
-                  {activeSection === 'professora' ? 'Aluno' : 'Professora'}
-                </span>
-              </button>
+              {authSession ? (
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  className="btn btn-paper btn-sm whitespace-nowrap"
+                >
+                  <LogOut className="w-4 h-4" />
+                  <span>Sair</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setLoginModalOpen(true)}
+                  className="btn btn-pen btn-sm whitespace-nowrap"
+                >
+                  <LogIn className="w-4 h-4" />
+                  <span>Entrar</span>
+                </button>
+              )}
             </div>
           </div>
         </header>
@@ -459,7 +494,14 @@ export default function App() {
           </div>
         )}
 
-        {onLanding ? (
+        {onTeacher ? (
+          <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-8">
+            <TeacherArea
+              audioEnabled={accessibility.audioEnabled}
+              highlightKeywords={accessibility.highlightKeywords}
+            />
+          </main>
+        ) : onLanding ? (
           <main className="flex-1">
             <Landing
               activeStudent={activeStudent}
@@ -467,16 +509,10 @@ export default function App() {
               studentResults={studentResults}
               audioEnabled={accessibility.audioEnabled}
               onStudentLogin={handleStudentLoggedIn}
-              onChangeStudent={handleStudentSignOut}
+              onStaffLoggedIn={handleStaffLoggedIn}
+              onChangeStudent={handleSignOut}
               onSpeakWelcome={() => activeStudent && greet(activeStudent.name)}
               onNavigate={handleNavSelect}
-            />
-          </main>
-        ) : onTeacher ? (
-          <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-8">
-            <TeacherArea
-              audioEnabled={accessibility.audioEnabled}
-              highlightKeywords={accessibility.highlightKeywords}
             />
           </main>
         ) : (
@@ -555,7 +591,7 @@ export default function App() {
 
                       <button
                         type="button"
-                        onClick={handleStudentSignOut}
+                        onClick={handleSignOut}
                         className="mt-3 text-xs font-semibold text-ink-soft underline underline-offset-4 hover:text-ink"
                       >
                         Sair da conta
@@ -563,13 +599,13 @@ export default function App() {
                     </div>
                   ) : (
                     <div className="sketch px-4 pt-3 pb-4 space-y-2">
-                      <span className="label-print">Aluno(a)</span>
+                      <span className="label-print">Sessão</span>
                       <p className="text-sm text-ink-soft">
-                        Ainda não entraste com a tua conta.
+                        Ainda não iniciaste sessão na plataforma.
                       </p>
                       <button
                         type="button"
-                        onClick={() => handleNavSelect('inicio')}
+                        onClick={() => setLoginModalOpen(true)}
                         className="btn btn-pen btn-sm"
                       >
                         Entrar
@@ -845,30 +881,40 @@ export default function App() {
         </footer>
       </div>
 
-      {/* "Quem vai jogar?" — an activity was chosen before picking a profile */}
-      {pendingActivity && (
+      {/* Unified sign-in modal (opened via Entrar button or when picking an activity) */}
+      {(pendingActivity || loginModalOpen) && (
         <div
           className="no-print fixed inset-0 z-50 bg-[#151310]/60 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => setPendingActivity(null)}
+          onClick={() => {
+            setPendingActivity(null);
+            setLoginModalOpen(false);
+          }}
         >
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="Escolher perfil"
+            aria-label="Entrar na plataforma"
             className="sketch bg-paper w-full max-w-2xl p-6 space-y-4 max-h-[90vh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-4">
-              <p className="text-base text-ink-soft">
-                Vais jogar{' '}
-                <strong className="text-ink">
-                  {pendingActivity.gameTitle || pendingActivity.title}
-                </strong>
-                .
-              </p>
+              {pendingActivity ? (
+                <p className="text-base text-ink-soft">
+                  Vais jogar{' '}
+                  <strong className="text-ink">
+                    {pendingActivity.gameTitle || pendingActivity.title}
+                  </strong>
+                  .
+                </p>
+              ) : (
+                <span className="label-print">Acesso à plataforma</span>
+              )}
               <button
                 type="button"
-                onClick={() => setPendingActivity(null)}
+                onClick={() => {
+                  setPendingActivity(null);
+                  setLoginModalOpen(false);
+                }}
                 aria-label="Fechar"
                 className="p-1 text-ink"
               >
@@ -876,8 +922,14 @@ export default function App() {
               </button>
             </div>
             <ProfilePicker
+              autoFocusUsername
               onLoggedIn={handleStudentLoggedIn}
-              title="Entra com a tua conta para jogar"
+              onStaffLoggedIn={handleStaffLoggedIn}
+              title={
+                pendingActivity
+                  ? 'Entra com a tua conta para jogar'
+                  : 'Entrar na plataforma'
+              }
             />
           </div>
         </div>

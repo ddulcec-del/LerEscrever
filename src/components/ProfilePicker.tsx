@@ -6,35 +6,51 @@ import { Doodle } from './Sketch';
 
 interface ProfilePickerProps {
   onLoggedIn: (student: StudentProfile) => void;
+  onStaffLoggedIn?: () => void;
   loading?: boolean;
   title?: string;
   subtitle?: string;
+  autoFocusUsername?: boolean;
 }
 
-function formatStudentLoginError(err: unknown): string {
+function formatLoginError(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err);
   if (msg.includes('auth/operation-not-allowed')) {
-    return 'O início de sessão com nome de utilizador e palavra-passe ainda não está ativo no Firebase. Pede ajuda à professora.';
+    const consoleUrl = db.projectId
+      ? `https://console.firebase.google.com/project/${db.projectId}/authentication/providers`
+      : 'https://console.firebase.google.com/';
+    return (
+      `O início de sessão com nome de utilizador e palavra-passe ainda não está ativo no Firebase. ` +
+      `Ative o fornecedor "E-mail/palavra-passe" na Consola do Firebase (${consoleUrl}).`
+    );
   }
   if (
     msg.includes('auth/invalid-credential') ||
     msg.includes('auth/wrong-password') ||
     msg.includes('auth/user-not-found')
   ) {
-    return 'Nome de utilizador ou palavra-passe incorretos. Verifica as letras e tenta outra vez.';
+    return 'Nome de utilizador ou palavra-passe incorretos. Verifique os dados e tente novamente.';
+  }
+  if (msg.includes('auth/weak-password')) {
+    return 'A palavra-passe é demasiado fraca. Use pelo menos 8 caracteres.';
   }
   if (msg.includes('auth/too-many-requests')) {
-    return 'Muitas tentativas seguidas. Espera um bocadinho e tenta outra vez.';
+    return 'Demasiadas tentativas seguidas. Aguarde alguns minutos e tente novamente.';
   }
   return msg;
 }
 
-/** Student login form using the auto-generated nickname and password. */
+/**
+ * Unified login form: automatically routes students, professors, and the
+ * administrator based on username + password.
+ */
 export const ProfilePicker: React.FC<ProfilePickerProps> = ({
   onLoggedIn,
+  onStaffLoggedIn,
   loading = false,
   title = 'Entrar na plataforma',
-  subtitle = 'Escreve o teu nome de utilizador (nickname) e a palavra-passe que a professora te deu.',
+  subtitle = 'Introduz o teu nome de utilizador e palavra-passe. A plataforma identifica automaticamente se és aluno(a), professor(a) ou administradora.',
+  autoFocusUsername = false,
 }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -48,10 +64,11 @@ export const ProfilePicker: React.FC<ProfilePickerProps> = ({
     setError(null);
     setBusy(true);
     try {
-      const session = await db.signInStudentWithUsernamePassword(
-        username,
-        password
-      );
+      const session = await db.signInUnified(username, password);
+      if (session.user.userType === 'staff') {
+        onStaffLoggedIn?.();
+        return;
+      }
       const student = await db.getStudent(session.user.id);
       if (!student) {
         await db.signOut();
@@ -62,7 +79,7 @@ export const ProfilePicker: React.FC<ProfilePickerProps> = ({
       }
       onLoggedIn(student);
     } catch (err) {
-      setError(formatStudentLoginError(err));
+      setError(formatLoginError(err));
     } finally {
       setBusy(false);
     }
@@ -95,17 +112,16 @@ export const ProfilePicker: React.FC<ProfilePickerProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <label className="block space-y-1.5">
-              <span className="label-print block">
-                Nome de utilizador (nickname)
-              </span>
+              <span className="label-print block">Nome de utilizador</span>
               <input
                 type="text"
                 required
+                autoFocus={autoFocusUsername}
                 autoComplete="username"
                 autoCapitalize="none"
                 autoCorrect="off"
                 spellCheck={false}
-                placeholder="ex.: maria.silva"
+                placeholder="ex.: maria.silva ou dulce.lopes"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 className="w-full rounded-xs border-2 border-ink bg-sheet px-3 py-2 text-base font-medium text-ink placeholder:text-ink-soft/60 focus:outline-none focus:border-pen"
@@ -119,7 +135,7 @@ export const ProfilePicker: React.FC<ProfilePickerProps> = ({
                   type={showPassword ? 'text' : 'password'}
                   required
                   autoComplete="current-password"
-                  placeholder="ex.: gato1234"
+                  placeholder="••••••••"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   className="w-full rounded-xs border-2 border-ink bg-sheet px-3 py-2 pr-10 text-base font-medium text-ink placeholder:text-ink-soft/60 focus:outline-none focus:border-pen"
@@ -158,10 +174,6 @@ export const ProfilePicker: React.FC<ProfilePickerProps> = ({
               <LogIn className="w-4 h-4" />
               {busy ? 'A entrar…' : 'Entrar'}
             </button>
-            <span className="text-xs text-ink-soft">
-              Ainda não tens conta? Pede à tua professora para criar o teu
-              perfil.
-            </span>
           </div>
         </form>
       )}
