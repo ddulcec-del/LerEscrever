@@ -29,6 +29,15 @@ jobs:
           else
             npm install
           fi
+      # Optional: if FIREBASE_APPLET_CONFIG secret is set in GitHub Actions,
+      # materialize firebase-applet-config.json before building.
+      - name: Configure Firebase (if secret is set)
+        env:
+          FIREBASE_APPLET_CONFIG: ${{ secrets.FIREBASE_APPLET_CONFIG }}
+        run: |
+          if [ -n "$FIREBASE_APPLET_CONFIG" ]; then
+            printf '%s' "$FIREBASE_APPLET_CONFIG" > firebase-applet-config.json
+          fi
       # Type-checks and builds the static site into dist/ (relative paths,
       # so it works under /<repo>/ subpaths on GitHub Pages).
       - name: Type-check and build

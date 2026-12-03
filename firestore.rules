@@ -28,35 +28,19 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function hasVerifiedEmail() {
-      return isSignedIn()
-        && request.auth.token.email is string
-        && request.auth.token.email_verified == true;
-    }
-
-    function emailDocId() {
-      return request.auth.token.email.lower().replace('[^a-z0-9_\\-]', '_');
-    }
-
-    function isBootstrappedAdmin() {
-      return hasVerifiedEmail()
-        && request.auth.token.email.lower() == 'ddulcec@gmail.com';
-    }
-
     function profPath() {
-      return /databases/$(database)/documents/professors/$(emailDocId());
+      return /databases/$(database)/documents/professors/$(request.auth.uid);
     }
 
     function hasProfDoc() {
-      return hasVerifiedEmail()
+      return isSignedIn()
+        && isValidId(request.auth.uid)
         && exists(profPath())
-        && get(profPath()).data.email == request.auth.token.email.lower()
         && get(profPath()).data.active == true;
     }
 
     function isAdmin() {
-      return isBootstrappedAdmin()
-        || (hasProfDoc() && get(profPath()).data.role == 'admin');
+      return hasProfDoc() && get(profPath()).data.role == 'admin';
     }
 
     function isTeacher() {
@@ -83,13 +67,20 @@ service cloud.firestore {
     // Validation Blueprints (Phase 2 / Eight Pillars)
     // ------------------------------------------------------------------
 
+    function isValidAuthMeta(data) {
+      return data.keys().hasAll(['initialized', 'adminUid', 'createdAt'])
+        && data.keys().hasOnly(['initialized', 'adminUid', 'createdAt'])
+        && data.initialized == true
+        && data.adminUid is string && isValidId(data.adminUid)
+        && data.createdAt is timestamp;
+    }
+
     function isValidProfessor(data, profId) {
-      return data.keys().hasAll(['id', 'email', 'username', 'displayName', 'role', 'active', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'email', 'username', 'displayName', 'role', 'active', 'createdAt', 'updatedAt'])
+      return data.keys().hasAll(['id', 'username', 'displayName', 'role', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'username', 'displayName', 'role', 'active', 'createdAt', 'updatedAt'])
         && data.id is string && data.id == profId && isValidId(data.id)
-        && data.email is string && data.email.size() >= 3 && data.email.size() <= 128
-        && data.email.matches('^[a-zA-Z0-9._%+\\-]+@[a-zA-Z0-9.\\-]+\\.[a-zA-Z]{2,}$')
-        && data.username is string && data.username.size() <= 64
+        && data.username is string && data.username.size() >= 2 && data.username.size() <= 64
+        && data.username.matches('^[a-z0-9._\\-]+$')
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
         && data.role in ['admin', 'teacher', 'auditor']
         && data.active is bool
@@ -241,29 +232,61 @@ service cloud.firestore {
     // Collection Rules
     // ------------------------------------------------------------------
 
-    // Professors (PII: emails restricted to admin and self)
+    // One-time bootstrap metadata (no PII)
+    match /system/authMeta {
+      allow get: if true;
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidId(request.auth.uid)
+        && isValidAuthMeta(incoming())
+        && incoming().adminUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && !exists(/databases/$(database)/documents/system/authMeta);
+      allow update, delete: if false;
+    }
+
+    // Professors (staff profiles keyed by Firebase Auth UID)
     match /professors/{profId} {
       allow get: if isValidId(profId) && (
         isAdmin() ||
-        (hasVerifiedEmail() && resource != null && existing().email == request.auth.token.email.lower())
+        (isSignedIn() && profId == request.auth.uid)
       );
       allow list: if isAdmin() || (
-        hasVerifiedEmail() && resource.data.email == request.auth.token.email.lower()
+        isSignedIn() && resource.data.id == request.auth.uid
       );
       allow create: if isValidId(profId)
         && isValidProfessor(incoming(), profId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && isAdmin();
+        && (
+          isAdmin() ||
+          (
+            isSignedIn()
+            && profId == request.auth.uid
+            && incoming().role == 'admin'
+            && incoming().active == true
+            && !exists(/databases/$(database)/documents/system/authMeta)
+            && existsAfter(/databases/$(database)/documents/system/authMeta)
+          )
+        );
       allow update: if isValidId(profId)
         && isValidProfessor(incoming(), profId)
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && isAdmin()
-        && incoming().diff(existing()).affectedKeys().hasOnly(['username', 'displayName', 'role', 'active', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'active', 'updatedAt'])
+        && (
+          !exists(/databases/$(database)/documents/system/authMeta)
+          || profId != get(/databases/$(database)/documents/system/authMeta).data.adminUid
+          || (incoming().role == 'admin' && incoming().active == true)
+        );
       allow delete: if isValidId(profId)
         && isAdmin()
-        && existing().email != 'ddulcec@gmail.com';
+        && profId != request.auth.uid
+        && (
+          !exists(/databases/$(database)/documents/system/authMeta)
+          || profId != get(/databases/$(database)/documents/system/authMeta).data.adminUid
+        );
     }
 
     // Custom fields for students' intervention profile (Admin Dulce only for writes)

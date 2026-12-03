@@ -152,7 +152,6 @@ export type ProfessorRole = 'admin' | 'teacher' | 'auditor';
 /** Someone allowed into the teacher area (the "professors" collection). */
 export interface Professor {
   id: string;
-  email: string;
   username: string;
   displayName: string;
   role: ProfessorRole;

@@ -1,8 +1,28 @@
 {
   "entities": {
+    "SystemAuthMeta": {
+      "title": "SystemAuthMeta",
+      "description": "One-time bootstrap marker recording whether the primary administrator account has been created.",
+      "type": "object",
+      "properties": {
+        "initialized": {
+          "type": "boolean"
+        },
+        "adminUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["initialized", "adminUid", "createdAt"]
+    },
     "Professor": {
       "title": "Professor",
-      "description": "Authorized staff account (administrator, teacher, or read-only auditor) for the Teacher Area.",
+      "description": "Authorized staff account (administrator, teacher, or read-only auditor) authenticated with username and password.",
       "type": "object",
       "properties": {
         "id": {
@@ -10,15 +30,11 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
-        "email": {
-          "type": "string",
-          "format": "email",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9._%+\\-]+@[a-zA-Z0-9.\\-]+\\.[a-zA-Z]{2,}$"
-        },
         "username": {
           "type": "string",
-          "maxLength": 64
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9._\\-]+$"
         },
         "displayName": {
           "type": "string",
@@ -41,7 +57,7 @@
           "format": "date-time"
         }
       },
-      "required": ["id", "email", "username", "displayName", "role", "active", "createdAt", "updatedAt"]
+      "required": ["id", "username", "displayName", "role", "active", "createdAt", "updatedAt"]
     },
     "InterventionFieldDefinition": {
       "title": "InterventionFieldDefinition",
@@ -481,6 +497,10 @@
     }
   },
   "firestore": {
+    "/system/authMeta": {
+      "schema": { "$ref": "#/entities/SystemAuthMeta" },
+      "description": "One-time bootstrap flag recording primary administrator UID."
+    },
     "/professors/{profId}": {
       "schema": { "$ref": "#/entities/Professor" },
       "description": "Authorized professors and administrator accounts."

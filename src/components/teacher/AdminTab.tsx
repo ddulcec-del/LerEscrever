@@ -11,6 +11,8 @@ import { Card, ErrorText, Field, IconButton, errorMessage } from './ui';
 
 interface AdminTabProps {
   professors: Professor[];
+  primaryAdminUid?: string;
+  currentUserId: string;
   interventionFields: InterventionFieldDefinition[];
   onChanged: () => Promise<void> | void;
 }
@@ -28,14 +30,35 @@ const FIELD_TYPE_LABELS: Record<InterventionFieldType, string> = {
   checkbox: 'Caixa de seleção (Sim/Não)',
 };
 
+function formatProfessorError(err: unknown): string {
+  const msg = errorMessage(err);
+  if (msg.includes('auth/email-already-in-use')) {
+    return 'Esse nome de utilizador já existe. Escolha outro nome de utilizador.';
+  }
+  if (msg.includes('auth/weak-password')) {
+    return 'A palavra-passe inicial deve ter pelo menos 8 caracteres.';
+  }
+  if (msg.includes('auth/operation-not-allowed')) {
+    return 'Ative o fornecedor "E-mail/palavra-passe" na Consola do Firebase (Authentication → Sign-in method).';
+  }
+  return msg;
+}
+
 export const AdminTab: React.FC<AdminTabProps> = ({
   professors,
+  primaryAdminUid,
+  currentUserId,
   interventionFields,
   onChanged,
 }) => {
   return (
     <div className="space-y-8">
-      <ProfessorsManager professors={professors} onChanged={onChanged} />
+      <ProfessorsManager
+        professors={professors}
+        primaryAdminUid={primaryAdminUid}
+        currentUserId={currentUserId}
+        onChanged={onChanged}
+      />
       <InterventionFieldsManager
         fields={interventionFields}
         onChanged={onChanged}
@@ -48,13 +71,16 @@ export const AdminTab: React.FC<AdminTabProps> = ({
 
 const ProfessorsManager: React.FC<{
   professors: Professor[];
+  primaryAdminUid?: string;
+  currentUserId: string;
   onChanged: () => Promise<void> | void;
-}> = ({ professors, onChanged }) => {
+}> = ({ professors, primaryAdminUid, currentUserId, onChanged }) => {
   const [editing, setEditing] = useState<Professor | null>(null);
   const [showAdd, setShowAdd] = useState(false);
-  const [email, setEmail] = useState('');
+  const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [role, setRole] = useState<ProfessorRole>('teacher');
+  const [password, setPassword] = useState('');
   const [active, setActive] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -62,9 +88,10 @@ const ProfessorsManager: React.FC<{
   const resetForm = () => {
     setEditing(null);
     setShowAdd(false);
-    setEmail('');
+    setUsername('');
     setDisplayName('');
     setRole('teacher');
+    setPassword('');
     setActive(true);
     setError(null);
   };
@@ -72,42 +99,47 @@ const ProfessorsManager: React.FC<{
   const startEdit = (p: Professor) => {
     setEditing(p);
     setShowAdd(true);
-    setEmail(p.email);
+    setUsername(p.username);
     setDisplayName(p.displayName);
     setRole(p.role);
+    setPassword('');
     setActive(p.active);
     setError(null);
   };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email.trim() || !displayName.trim()) return;
+    if (!displayName.trim()) return;
     setBusy(true);
     setError(null);
     try {
-      await db.saveProfessor({
-        id: editing?.id,
-        email: email.trim().toLowerCase(),
-        username:
-          editing?.username ||
-          email.trim().toLowerCase().split('@')[0] ||
-          'prof',
-        displayName: displayName.trim(),
-        role,
-        active,
-      });
+      if (editing) {
+        await db.updateProfessor({
+          id: editing.id,
+          displayName: displayName.trim(),
+          role,
+          active,
+        });
+      } else {
+        await db.createProfessorAccount({
+          username: username.trim().toLowerCase(),
+          displayName: displayName.trim(),
+          role,
+          password,
+        });
+      }
       resetForm();
       await onChanged();
     } catch (err) {
-      setError(errorMessage(err));
+      setError(formatProfessorError(err));
     } finally {
       setBusy(false);
     }
   };
 
   const remove = async (p: Professor) => {
-    if (p.email.toLowerCase() === db.BOOTSTRAPPED_ADMIN_EMAIL) return;
-    if (!window.confirm(`Remover o acesso de ${p.displayName} (${p.email})?`)) {
+    if (p.id === primaryAdminUid || p.id === currentUserId) return;
+    if (!window.confirm(`Remover o acesso de ${p.displayName} (${p.username})?`)) {
       return;
     }
     setBusy(true);
@@ -116,16 +148,19 @@ const ProfessorsManager: React.FC<{
       await db.deleteProfessor(p.id);
       await onChanged();
     } catch (err) {
-      setError(errorMessage(err));
+      setError(formatProfessorError(err));
     } finally {
       setBusy(false);
     }
   };
 
+  const isLockedAdmin = (p: Professor) =>
+    p.id === primaryAdminUid || p.id === currentUserId;
+
   return (
     <Card
       title="Professores e permissões"
-      subtitle="Adicione ou altere os professores que podem aceder à plataforma. Os professores podem criar, editar e apagar exercícios e inserir alunos, mas não podem apagar alunos."
+      subtitle="Crie ou altere contas de acesso por nome de utilizador e palavra-passe. Os professores podem criar, editar e apagar exercícios e inserir alunos, mas não podem apagar alunos."
       actions={
         !showAdd && (
           <button
@@ -150,16 +185,22 @@ const ProfessorsManager: React.FC<{
           <div className="font-bold text-ink">
             {editing ? `Alterar ${editing.displayName}` : 'Novo professor'}
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <Field label="Email Google">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Field
+              label="Nome de utilizador"
+              hint={
+                editing
+                  ? 'O nome de utilizador não pode ser alterado.'
+                  : 'Ex.: ana.silva (minúsculas, números, ., -, _)'
+              }
+            >
               <input
                 className="field"
-                type="email"
                 required
                 disabled={Boolean(editing)}
-                placeholder="ex.: professor@escola.pt"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                placeholder="ex.: ana.silva"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
               />
             </Field>
             <Field label="Nome">
@@ -175,7 +216,7 @@ const ProfessorsManager: React.FC<{
               <select
                 className="field"
                 value={role}
-                disabled={editing?.email.toLowerCase() === db.BOOTSTRAPPED_ADMIN_EMAIL}
+                disabled={Boolean(editing && isLockedAdmin(editing))}
                 onChange={(e) => setRole(e.target.value as ProfessorRole)}
               >
                 <option value="teacher">Professor(a) (exercícios + inserir alunos)</option>
@@ -183,8 +224,21 @@ const ProfessorsManager: React.FC<{
                 <option value="auditor">Só consulta (leitura)</option>
               </select>
             </Field>
+            {!editing && (
+              <Field label="Palavra-passe inicial" hint="Mínimo 8 caracteres.">
+                <input
+                  className="field"
+                  type="password"
+                  required
+                  minLength={8}
+                  autoComplete="new-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+              </Field>
+            )}
           </div>
-          {editing && editing.email.toLowerCase() !== db.BOOTSTRAPPED_ADMIN_EMAIL && (
+          {editing && !isLockedAdmin(editing) && (
             <label className="inline-flex items-center gap-2 text-sm">
               <input
                 type="checkbox"
@@ -213,7 +267,7 @@ const ProfessorsManager: React.FC<{
       ) : (
         <ul className="space-y-2">
           {professors.map((p) => {
-            const isPrimaryAdmin = p.email.toLowerCase() === db.BOOTSTRAPPED_ADMIN_EMAIL;
+            const locked = isLockedAdmin(p);
             return (
               <li
                 key={p.id}
@@ -233,7 +287,9 @@ const ProfessorsManager: React.FC<{
                       </span>
                     )}
                   </div>
-                  <div className="text-xs text-ink-soft">{p.email}</div>
+                  <div className="text-xs text-ink-soft">
+                    Utilizador: <code>{p.username}</code>
+                  </div>
                 </div>
                 <div className="flex items-center gap-2">
                   <button
@@ -244,7 +300,7 @@ const ProfessorsManager: React.FC<{
                     <Pencil className="w-3.5 h-3.5" />
                     Alterar
                   </button>
-                  {!isPrimaryAdmin && (
+                  {!locked && (
                     <button
                       type="button"
                       className="btn btn-paper btn-sm"

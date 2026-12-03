@@ -9,27 +9,24 @@ import type {
   GlossaryEntry,
   IndividualPlan,
   InitialAssessment,
+  InterventionFieldDefinition,
   PedagogicalActivity,
   Professor,
+  ProfessorRole,
   SessionRecord,
   StudentProfile,
 } from '../types/pedagogical';
+
 /** Who is signed in to the teacher area. */
 export interface Session {
-  user: { id: string; email?: string };
+  user: { id: string; username?: string; displayName?: string };
 }
 
-export const TEACHER_EMAIL_DOMAIN = 'example.com';
-
-export function usernameToEmail(username: string): string {
-  const u = username.trim().toLowerCase();
-  return u.includes('@') ? u : `${u}@${TEACHER_EMAIL_DOMAIN}`;
+interface StoredCredential {
+  profId: string;
+  salt: string;
+  passwordHash: string;
 }
-
-/** The single, hardcoded teacher-area login. */
-export const DEMO_ACCOUNTS: (Professor & { password: string })[] = [
-  { id: 'dulce', email: 'ddulcec@gmail.com', username: 'dulce', password: 'dulce', displayName: 'Dulce', role: 'admin', active: true },
-];
 
 /** A new student's starting plan: the competencies of their profile. */
 export function defaultPlan(student: StudentProfile): IndividualPlan {
@@ -63,6 +60,10 @@ const SESSION_KEY = 'leb_offline_session_v1';
 type StoredSession = SessionRecord & { createdAt: string };
 
 interface Store {
+  adminUid?: string;
+  professors?: Professor[];
+  credentials?: StoredCredential[];
+  interventionFields?: InterventionFieldDefinition[];
   students: StudentProfile[];
   plans: IndividualPlan[];
   assessments: InitialAssessment[];
@@ -83,6 +84,27 @@ const now = () => new Date().toISOString();
 let cache: Store | null = null;
 let loading: Promise<Store> | null = null;
 
+async function hashPassword(password: string, salt: string): Promise<string> {
+  const bytes = new TextEncoder().encode(`${salt}:${password}`);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function validateUsername(raw: string): string {
+  const u = raw.trim().toLowerCase();
+  if (u.length < 2 || u.length > 64) {
+    throw new Error('O nome de utilizador deve ter entre 2 e 64 caracteres.');
+  }
+  if (!/^[a-z0-9._-]+$/.test(u)) {
+    throw new Error(
+      'O nome de utilizador só pode conter letras minúsculas, números, ponto (.), hífen (-) ou sublinhado (_).'
+    );
+  }
+  return u;
+}
+
 /** First visit: the original exercises and one example student. */
 async function seed(): Promise<Store> {
   const tiago: StudentProfile = {
@@ -99,6 +121,9 @@ async function seed(): Promise<Store> {
     active: true,
   };
   return {
+    professors: [],
+    credentials: [],
+    interventionFields: [],
     students: [tiago],
     plans: [defaultPlan(tiago)],
     assessments: [],
@@ -116,7 +141,13 @@ async function db(): Promise<Store> {
     loading = (async () => {
       try {
         const raw = localStorage.getItem(STORE_KEY);
-        if (raw) return JSON.parse(raw) as Store;
+        if (raw) {
+          const parsed = JSON.parse(raw) as Store;
+          if (!parsed.professors) parsed.professors = [];
+          if (!parsed.credentials) parsed.credentials = [];
+          if (!parsed.interventionFields) parsed.interventionFields = [];
+          return parsed;
+        }
       } catch {
         // Unreadable data: start again.
       }
@@ -138,11 +169,27 @@ function persist(store: Store) {
   }
 }
 
-/** A teacher-area change: like the database rules, only the teacher role. */
-async function update(fn: (s: Store) => void) {
+async function currentProfessor(): Promise<Professor | null> {
   const id = currentUserId();
-  if (DEMO_ACCOUNTS.find((a) => a.id === id)?.role !== 'teacher') {
+  if (!id) return null;
+  const s = await db();
+  return (s.professors ?? []).find((p) => p.id === id && p.active) ?? null;
+}
+
+/** A teacher-area change: only admin or teacher roles may write. */
+async function update(fn: (s: Store) => void) {
+  const prof = await currentProfessor();
+  if (!prof || (prof.role !== 'admin' && prof.role !== 'teacher')) {
     throw new Error('Sem permissão para alterar (conta só de consulta).');
+  }
+  await publicUpdate(fn);
+}
+
+/** An admin-only change (professors, intervention fields, deleting students). */
+async function adminUpdate(fn: (s: Store) => void) {
+  const prof = await currentProfessor();
+  if (!prof || prof.role !== 'admin') {
+    throw new Error('Apenas a administradora pode realizar esta operação.');
   }
   await publicUpdate(fn);
 }
@@ -170,8 +217,9 @@ export function resetDemo() {
 
 const listeners = new Set<(s: Session | null) => void>();
 
-const fakeSession = (id: string) =>
-  ({ user: { id, email: usernameToEmail(id) } }) as unknown as Session;
+const fakeSession = (prof: Professor): Session => ({
+  user: { id: prof.id, username: prof.username, displayName: prof.displayName },
+});
 
 function currentUserId(): string | null {
   try {
@@ -181,13 +229,96 @@ function currentUserId(): string | null {
   }
 }
 
-export async function signIn(username: string, password: string) {
-  const account = DEMO_ACCOUNTS.find(
-    (a) => a.username === username.trim().toLowerCase() && a.password === password
-  );
-  if (!account) throw new Error('Invalid login credentials');
-  localStorage.setItem(SESSION_KEY, account.id);
-  listeners.forEach((cb) => cb(fakeSession(account.id)));
+export async function isSystemInitialized(): Promise<{
+  initialized: boolean;
+  adminUid?: string;
+}> {
+  const s = await db();
+  const hasAdmin = Boolean(s.adminUid && (s.professors ?? []).some((p) => p.id === s.adminUid));
+  return { initialized: hasAdmin, adminUid: hasAdmin ? s.adminUid : undefined };
+}
+
+export async function bootstrapAdmin(input: {
+  username: string;
+  displayName: string;
+  password: string;
+}): Promise<Session> {
+  const username = validateUsername(input.username);
+  const displayName = input.displayName.trim() || 'Dulce';
+  if (input.password.length < 8) {
+    throw new Error('A palavra-passe deve ter pelo menos 8 caracteres.');
+  }
+  const s = await db();
+  if (s.adminUid) {
+    throw new Error('A conta de administradora já foi configurada.');
+  }
+  const id = uuid();
+  const salt = uuid();
+  const passwordHash = await hashPassword(input.password, salt);
+  const admin: Professor = {
+    id,
+    username,
+    displayName,
+    role: 'admin',
+    active: true,
+  };
+  await publicUpdate((store) => {
+    store.adminUid = id;
+    store.professors = [admin];
+    store.credentials = [{ profId: id, salt, passwordHash }];
+  });
+  localStorage.setItem(SESSION_KEY, id);
+  const sess = fakeSession(admin);
+  listeners.forEach((cb) => cb(sess));
+  return sess;
+}
+
+export async function signInWithUsernamePassword(
+  username: string,
+  password: string
+): Promise<Session> {
+  const clean = validateUsername(username);
+  const s = await db();
+  const prof = (s.professors ?? []).find((p) => p.username === clean);
+  if (!prof || !prof.active) {
+    throw new Error('Nome de utilizador ou palavra-passe incorretos.');
+  }
+  const cred = (s.credentials ?? []).find((c) => c.profId === prof.id);
+  if (!cred) {
+    throw new Error('Nome de utilizador ou palavra-passe incorretos.');
+  }
+  const attempted = await hashPassword(password, cred.salt);
+  if (attempted !== cred.passwordHash) {
+    throw new Error('Nome de utilizador ou palavra-passe incorretos.');
+  }
+  localStorage.setItem(SESSION_KEY, prof.id);
+  const sess = fakeSession(prof);
+  listeners.forEach((cb) => cb(sess));
+  return sess;
+}
+
+export async function changeOwnPassword(
+  currentPassword: string,
+  newPassword: string
+): Promise<void> {
+  if (newPassword.length < 8) {
+    throw new Error('A nova palavra-passe deve ter pelo menos 8 caracteres.');
+  }
+  const prof = await currentProfessor();
+  if (!prof) throw new Error('Sessão inválida.');
+  const s = await db();
+  const cred = (s.credentials ?? []).find((c) => c.profId === prof.id);
+  if (!cred || (await hashPassword(currentPassword, cred.salt)) !== cred.passwordHash) {
+    throw new Error('A palavra-passe atual está incorreta.');
+  }
+  const newSalt = uuid();
+  const newHash = await hashPassword(newPassword, newSalt);
+  await publicUpdate((store) => {
+    store.credentials = [
+      ...(store.credentials ?? []).filter((c) => c.profId !== prof.id),
+      { profId: prof.id, salt: newSalt, passwordHash: newHash },
+    ];
+  });
 }
 
 export async function signOut() {
@@ -196,15 +327,15 @@ export async function signOut() {
 }
 
 export async function getSession(): Promise<Session | null> {
-  const id = currentUserId();
-  return id && DEMO_ACCOUNTS.some((a) => a.id === id) ? fakeSession(id) : null;
+  const prof = await currentProfessor();
+  return prof ? fakeSession(prof) : null;
 }
 
 export async function getProfessor(userId: string): Promise<Professor | null> {
-  const account = DEMO_ACCOUNTS.find((a) => a.id === userId);
-  if (!account) return null;
-  const { password: _password, ...professor } = account;
-  return professor;
+  const s = await db();
+  const prof = (s.professors ?? []).find((p) => p.id === userId);
+  if (!prof || !prof.active) return null;
+  return clone(prof);
 }
 
 export function onAuthChange(cb: (session: Session | null) => void) {
@@ -212,6 +343,112 @@ export function onAuthChange(cb: (session: Session | null) => void) {
   return () => {
     listeners.delete(cb);
   };
+}
+
+export async function listProfessors(): Promise<Professor[]> {
+  const s = await db();
+  return clone(s.professors ?? []).sort((a, b) =>
+    a.displayName.localeCompare(b.displayName, 'pt')
+  );
+}
+
+export async function createProfessorAccount(input: {
+  username: string;
+  displayName: string;
+  role: ProfessorRole;
+  password: string;
+}): Promise<Professor> {
+  const username = validateUsername(input.username);
+  const displayName = input.displayName.trim();
+  if (!displayName) throw new Error('Indique o nome do(a) professor(a).');
+  if (input.password.length < 8) {
+    throw new Error('A palavra-passe inicial deve ter pelo menos 8 caracteres.');
+  }
+  const s = await db();
+  if ((s.professors ?? []).some((p) => p.username === username)) {
+    throw new Error('Já existe uma conta com esse nome de utilizador.');
+  }
+  const id = uuid();
+  const salt = uuid();
+  const passwordHash = await hashPassword(input.password, salt);
+  const saved: Professor = {
+    id,
+    username,
+    displayName,
+    role: input.role,
+    active: true,
+  };
+  await adminUpdate((d) => {
+    d.professors = [...(d.professors ?? []), saved];
+    d.credentials = [...(d.credentials ?? []), { profId: id, salt, passwordHash }];
+  });
+  return clone(saved);
+}
+
+export async function updateProfessor(
+  p: Pick<Professor, 'id' | 'displayName' | 'role' | 'active'>
+): Promise<void> {
+  const displayName = p.displayName.trim();
+  if (!displayName) throw new Error('Indique o nome do(a) professor(a).');
+  await adminUpdate((d) => {
+    d.professors = (d.professors ?? []).map((x) =>
+      x.id === p.id
+        ? {
+            ...x,
+            displayName,
+            role: p.id === d.adminUid ? 'admin' : p.role,
+            active: p.id === d.adminUid ? true : Boolean(p.active),
+          }
+        : x
+    );
+  });
+}
+
+export async function deleteProfessor(id: string): Promise<void> {
+  await adminUpdate((d) => {
+    if (id === d.adminUid) {
+      throw new Error('Não é possível apagar a conta principal de administradora.');
+    }
+    d.professors = (d.professors ?? []).filter((x) => x.id !== id);
+    d.credentials = (d.credentials ?? []).filter((c) => c.profId !== id);
+  });
+}
+
+// --------------------------------------------------- intervention fields
+
+export async function listInterventionFields(
+  opts: { includeInactive?: boolean } = {}
+): Promise<InterventionFieldDefinition[]> {
+  const s = await db();
+  return clone(s.interventionFields ?? [])
+    .filter((f) => opts.includeInactive || f.active)
+    .sort((a, b) => a.sortOrder - b.sortOrder || a.label.localeCompare(b.label, 'pt'));
+}
+
+export async function saveInterventionField(
+  f: Omit<InterventionFieldDefinition, 'id'> & { id?: string }
+): Promise<InterventionFieldDefinition> {
+  const saved: InterventionFieldDefinition = {
+    id: f.id || uuid(),
+    label: f.label.trim(),
+    fieldType: f.fieldType,
+    options: f.options,
+    placeholder: f.placeholder,
+    required: f.required,
+    sortOrder: f.sortOrder,
+    active: f.active,
+  };
+  await adminUpdate((d) => {
+    const list = d.interventionFields ?? [];
+    d.interventionFields = [...list.filter((x) => x.id !== saved.id), saved];
+  });
+  return clone(saved);
+}
+
+export async function deleteInterventionField(id: string): Promise<void> {
+  await adminUpdate((d) => {
+    d.interventionFields = (d.interventionFields ?? []).filter((x) => x.id !== id);
+  });
 }
 
 // -------------------------------------------------------------- students
@@ -240,7 +477,7 @@ export async function updateStudent(s: StudentProfile) {
 }
 
 export async function deleteStudent(id: string) {
-  await update((d) => {
+  await adminUpdate((d) => {
     d.students = d.students.filter((x) => x.id !== id);
     d.plans = d.plans.filter((x) => x.studentId !== id);
     d.assessments = d.assessments.filter((x) => x.studentId !== id);
@@ -253,8 +490,11 @@ export async function deleteStudent(id: string) {
 
 // ----------------------------------------------------------------- plans
 
-export async function listPlans(): Promise<IndividualPlan[]> {
-  return clone((await db()).plans);
+export async function listPlans(studentIds?: string[]): Promise<IndividualPlan[]> {
+  const plans = (await db()).plans;
+  if (!studentIds) return clone(plans);
+  const set = new Set(studentIds);
+  return clone(plans.filter((p) => set.has(p.studentId)));
 }
 
 export async function getPlan(studentId: string): Promise<IndividualPlan | null> {
@@ -396,7 +636,7 @@ export async function addResult(
 }
 
 export async function resetProgress(studentId: string) {
-  await update((d) => {
+  await adminUpdate((d) => {
     d.results = d.results.filter((x) => x.studentId !== studentId);
   });
 }

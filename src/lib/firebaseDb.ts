@@ -1,7 +1,12 @@
 import {
+  EmailAuthProvider,
+  createUserWithEmailAndPassword,
   onAuthStateChanged,
-  signInWithPopup,
+  reauthenticateWithCredential,
+  signInWithEmailAndPassword,
   signOut as fbSignOut,
+  updatePassword,
+  type Auth,
   type User,
 } from 'firebase/auth';
 import {
@@ -17,6 +22,7 @@ import {
   where,
   writeBatch,
   type DocumentData,
+  type Firestore,
 } from 'firebase/firestore';
 import { INTERVENTION_PROFILES } from '../data/curriculumData';
 import type {
@@ -34,18 +40,32 @@ import type {
 } from '../types/pedagogical';
 import {
   OperationType,
-  auth,
-  firestore,
-  googleProvider,
+  auth as rawAuth,
+  firestore as rawFirestore,
   handleFirestoreError,
+  withSecondaryAuth,
 } from './firebase';
 
-export const BOOTSTRAPPED_ADMIN_EMAIL = 'ddulcec@gmail.com';
+function getDb(): Firestore {
+  if (!rawFirestore) {
+    throw new Error('Firebase Firestore não está configurado neste ambiente.');
+  }
+  return rawFirestore;
+}
+
+function getFbAuth(): Auth {
+  if (!rawAuth) {
+    throw new Error('Firebase Auth não está configurado neste ambiente.');
+  }
+  return rawAuth;
+}
+
+export const INTERNAL_AUTH_DOMAIN = 'lerescrever.app';
 
 export interface Session {
   user: {
     id: string;
-    email?: string;
+    username?: string;
     displayName?: string;
   };
 }
@@ -65,12 +85,26 @@ const sanitizeId = (raw: string): string => {
   return cleaned || uuid();
 };
 
-export function emailToDocId(email: string): string {
-  return email
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]/g, '_')
-    .slice(0, 128);
+export function normalizeUsername(raw: string): string {
+  return raw.trim().toLowerCase();
+}
+
+export function validateUsername(raw: string): string {
+  const u = normalizeUsername(raw);
+  if (u.length < 2 || u.length > 64) {
+    throw new Error('O nome de utilizador deve ter entre 2 e 64 caracteres.');
+  }
+  if (!/^[a-z0-9._-]+$/.test(u)) {
+    throw new Error(
+      'O nome de utilizador só pode conter letras minúsculas, números, ponto (.), hífen (-) ou sublinhado (_).'
+    );
+  }
+  return u;
+}
+
+export function usernameToAuthEmail(username: string): string {
+  const u = normalizeUsername(username);
+  return u.includes('@') ? u : `${u}@${INTERNAL_AUTH_DOMAIN}`;
 }
 
 function stripUndefined<T>(val: T): T {
@@ -103,10 +137,13 @@ function sanitizeCustomFields(
 
 function userToSession(user: User | null): Session | null {
   if (!user) return null;
+  const usernameFromEmail = user.email
+    ? user.email.replace(`@${INTERNAL_AUTH_DOMAIN}`, '')
+    : undefined;
   return {
     user: {
       id: user.uid,
-      email: user.email ?? undefined,
+      username: usernameFromEmail,
       displayName: user.displayName ?? undefined,
     },
   };
@@ -140,24 +177,123 @@ export async function bundledActivities(): Promise<PedagogicalActivity[]> {
 
 // ------------------------------------------------------------------ auth
 
-export async function signInWithGoogle(): Promise<Session> {
-  const cred = await signInWithPopup(auth, googleProvider);
+export async function isSystemInitialized(): Promise<{
+  initialized: boolean;
+  adminUid?: string;
+}> {
+  try {
+    const snap = await getDoc(doc(getDb(), 'system', 'authMeta'));
+    if (!snap.exists()) return { initialized: false };
+    const data = snap.data();
+    return {
+      initialized: Boolean(data.initialized),
+      adminUid: typeof data.adminUid === 'string' ? data.adminUid : undefined,
+    };
+  } catch (e) {
+    handleFirestoreError(e, OperationType.GET, 'system/authMeta');
+  }
+}
+
+export async function bootstrapAdmin(input: {
+  username: string;
+  displayName: string;
+  password: string;
+}): Promise<Session> {
+  const username = validateUsername(input.username);
+  const displayName = clip(input.displayName.trim() || 'Dulce', 100);
+  if (input.password.length < 8) {
+    throw new Error('A palavra-passe deve ter pelo menos 8 caracteres.');
+  }
+
+  const db = getDb();
+  const fbAuth = getFbAuth();
+  const metaSnap = await getDoc(doc(db, 'system', 'authMeta'));
+  if (metaSnap.exists()) {
+    throw new Error('A conta de administradora já foi configurada.');
+  }
+
+  const cred = await createUserWithEmailAndPassword(
+    fbAuth,
+    usernameToAuthEmail(username),
+    input.password
+  );
+  const uid = cred.user.uid;
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'system', 'authMeta'), {
+      initialized: true,
+      adminUid: uid,
+      createdAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'professors', uid), {
+      id: uid,
+      username,
+      displayName,
+      role: 'admin' as ProfessorRole,
+      active: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (e) {
+    await fbSignOut(fbAuth).catch(() => {});
+    handleFirestoreError(e, OperationType.WRITE, `professors/${uid}`);
+  }
+
   const s = userToSession(cred.user);
-  if (!s) throw new Error('Falha ao iniciar sessão com Google.');
+  if (!s) throw new Error('Falha ao criar sessão de administradora.');
   return s;
 }
 
+export async function signInWithUsernamePassword(
+  username: string,
+  password: string
+): Promise<Session> {
+  const cleanUsername = validateUsername(username);
+  if (!password) {
+    throw new Error('Introduza a palavra-passe.');
+  }
+  const cred = await signInWithEmailAndPassword(
+    getFbAuth(),
+    usernameToAuthEmail(cleanUsername),
+    password
+  );
+  const s = userToSession(cred.user);
+  if (!s) throw new Error('Falha ao iniciar sessão.');
+  return s;
+}
+
+export async function changeOwnPassword(
+  currentPassword: string,
+  newPassword: string
+): Promise<void> {
+  if (newPassword.length < 8) {
+    throw new Error('A nova palavra-passe deve ter pelo menos 8 caracteres.');
+  }
+  const user = getFbAuth().currentUser;
+  if (!user || !user.email) {
+    throw new Error('Sessão inválida. Entre novamente.');
+  }
+  const credential = EmailAuthProvider.credential(user.email, currentPassword);
+  await reauthenticateWithCredential(user, credential);
+  await updatePassword(user, newPassword);
+}
+
 export async function signOut(): Promise<void> {
-  await fbSignOut(auth);
+  if (!rawAuth) return;
+  await fbSignOut(rawAuth);
 }
 
 export async function getSession(): Promise<Session | null> {
-  await auth.authStateReady();
-  return userToSession(auth.currentUser);
+  if (!rawAuth) return null;
+  await rawAuth.authStateReady();
+  return userToSession(rawAuth.currentUser);
 }
 
 export function onAuthChange(cb: (session: Session | null) => void): () => void {
-  return onAuthStateChanged(auth, (user) => {
+  if (!rawAuth) return () => {};
+  return onAuthStateChanged(rawAuth, (user) => {
     cb(userToSession(user));
   });
 }
@@ -165,7 +301,6 @@ export function onAuthChange(cb: (session: Session | null) => void): () => void 
 function docToProfessor(id: string, data: DocumentData): Professor {
   return {
     id,
-    email: String(data.email ?? ''),
     username: String(data.username ?? ''),
     displayName: String(data.displayName ?? ''),
     role: (data.role as ProfessorRole) ?? 'teacher',
@@ -173,44 +308,14 @@ function docToProfessor(id: string, data: DocumentData): Professor {
   };
 }
 
-export async function getProfessor(
-  _userId: string,
-  emailHint?: string
-): Promise<Professor | null> {
-  const email = (emailHint ?? auth.currentUser?.email ?? '').trim().toLowerCase();
-  if (!email) return null;
-  const profId = emailToDocId(email);
-  const path = `professors/${profId}`;
+export async function getProfessor(userId: string): Promise<Professor | null> {
+  const path = `professors/${userId}`;
   try {
-    const snap = await getDoc(doc(firestore, 'professors', profId));
-    if (snap.exists()) {
-      const prof = docToProfessor(snap.id, snap.data());
-      if (!prof.active) return null;
-      return prof;
-    }
-    // Bootstrap the primary administrator (Dulce) on first login.
-    if (email === BOOTSTRAPPED_ADMIN_EMAIL) {
-      const adminPayload = {
-        id: profId,
-        email,
-        username: 'dulce',
-        displayName: auth.currentUser?.displayName?.trim() || 'Dulce',
-        role: 'admin' as ProfessorRole,
-        active: true,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
-      await setDoc(doc(firestore, 'professors', profId), adminPayload);
-      return {
-        id: profId,
-        email,
-        username: 'dulce',
-        displayName: adminPayload.displayName,
-        role: 'admin',
-        active: true,
-      };
-    }
-    return null;
+    const snap = await getDoc(doc(getDb(), 'professors', userId));
+    if (!snap.exists()) return null;
+    const prof = docToProfessor(snap.id, snap.data());
+    if (!prof.active) return null;
+    return prof;
   } catch (e) {
     handleFirestoreError(e, OperationType.GET, path);
   }
@@ -218,7 +323,7 @@ export async function getProfessor(
 
 export async function listProfessors(): Promise<Professor[]> {
   try {
-    const snap = await getDocs(collection(firestore, 'professors'));
+    const snap = await getDocs(collection(getDb(), 'professors'));
     return snap.docs
       .map((d) => docToProfessor(d.id, d.data()))
       .sort((a, b) => a.displayName.localeCompare(b.displayName, 'pt'));
@@ -227,54 +332,79 @@ export async function listProfessors(): Promise<Professor[]> {
   }
 }
 
-export async function saveProfessor(
-  p: Omit<Professor, 'id'> & { id?: string }
-): Promise<Professor> {
-  const email = clip(p.email.trim().toLowerCase(), 128);
-  const profId = emailToDocId(email);
-  const path = `professors/${profId}`;
-  const ref = doc(firestore, 'professors', profId);
-  try {
-    const existing = await getDoc(ref);
-    const username = clip(
-      (p.username || email.split('@')[0] || 'prof').trim().toLowerCase(),
-      64
-    );
-    const displayName = clip(p.displayName.trim(), 100);
-    const role: ProfessorRole =
-      email === BOOTSTRAPPED_ADMIN_EMAIL ? 'admin' : p.role;
-    const active = email === BOOTSTRAPPED_ADMIN_EMAIL ? true : Boolean(p.active);
+export async function createProfessorAccount(input: {
+  username: string;
+  displayName: string;
+  role: ProfessorRole;
+  password: string;
+}): Promise<Professor> {
+  const username = validateUsername(input.username);
+  const displayName = clip(input.displayName.trim(), 100);
+  if (!displayName) {
+    throw new Error('Indique o nome do(a) professor(a).');
+  }
+  if (input.password.length < 8) {
+    throw new Error('A palavra-passe inicial deve ter pelo menos 8 caracteres.');
+  }
 
-    if (existing.exists()) {
-      await updateDoc(ref, {
-        username,
-        displayName,
-        role,
-        active,
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      await setDoc(ref, {
-        id: profId,
-        email,
-        username,
-        displayName,
-        role,
-        active,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-    return { id: profId, email, username, displayName, role, active };
+  const newUid = await withSecondaryAuth(async (secondaryAuth) => {
+    const cred = await createUserWithEmailAndPassword(
+      secondaryAuth,
+      usernameToAuthEmail(username),
+      input.password
+    );
+    const uid = cred.user.uid;
+    await fbSignOut(secondaryAuth);
+    return uid;
+  });
+
+  const path = `professors/${newUid}`;
+  try {
+    await setDoc(doc(getDb(), 'professors', newUid), {
+      id: newUid,
+      username,
+      displayName,
+      role: input.role,
+      active: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return {
+      id: newUid,
+      username,
+      displayName,
+      role: input.role,
+      active: true,
+    };
   } catch (e) {
-    handleFirestoreError(e, OperationType.WRITE, path);
+    handleFirestoreError(e, OperationType.CREATE, path);
+  }
+}
+
+export async function updateProfessor(
+  p: Pick<Professor, 'id' | 'displayName' | 'role' | 'active'>
+): Promise<void> {
+  const path = `professors/${p.id}`;
+  const displayName = clip(p.displayName.trim(), 100);
+  if (!displayName) {
+    throw new Error('Indique o nome do(a) professor(a).');
+  }
+  try {
+    await updateDoc(doc(getDb(), 'professors', p.id), {
+      displayName,
+      role: p.role,
+      active: Boolean(p.active),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (e) {
+    handleFirestoreError(e, OperationType.UPDATE, path);
   }
 }
 
 export async function deleteProfessor(id: string): Promise<void> {
   const path = `professors/${id}`;
   try {
-    await deleteDoc(doc(firestore, 'professors', id));
+    await deleteDoc(doc(getDb(), 'professors', id));
   } catch (e) {
     handleFirestoreError(e, OperationType.DELETE, path);
   }
@@ -302,7 +432,7 @@ export async function listInterventionFields(
   opts: { includeInactive?: boolean } = {}
 ): Promise<InterventionFieldDefinition[]> {
   try {
-    const colRef = collection(firestore, 'interventionFields');
+    const colRef = collection(getDb(), 'interventionFields');
     const q = opts.includeInactive
       ? colRef
       : query(colRef, where('active', '==', true));
@@ -321,7 +451,7 @@ export async function saveInterventionField(
 ): Promise<InterventionFieldDefinition> {
   const id = f.id ? sanitizeId(f.id) : uuid();
   const path = `interventionFields/${id}`;
-  const ref = doc(firestore, 'interventionFields', id);
+  const ref = doc(getDb(), 'interventionFields', id);
   const label = clip(f.label.trim(), 100);
   const options = f.options
     .map((o) => clip(o.trim(), 80))
@@ -377,7 +507,7 @@ export async function saveInterventionField(
 export async function deleteInterventionField(id: string): Promise<void> {
   const path = `interventionFields/${id}`;
   try {
-    await deleteDoc(doc(firestore, 'interventionFields', id));
+    await deleteDoc(doc(getDb(), 'interventionFields', id));
   } catch (e) {
     handleFirestoreError(e, OperationType.DELETE, path);
   }
@@ -405,7 +535,7 @@ function docToStudent(id: string, data: DocumentData): StudentProfile {
 
 export async function listStudents(): Promise<StudentProfile[]> {
   try {
-    const q = query(collection(firestore, 'students'), where('active', '==', true));
+    const q = query(collection(getDb(), 'students'), where('active', '==', true));
     const snap = await getDocs(q);
     return snap.docs
       .map((d) => docToStudent(d.id, d.data()))
@@ -434,12 +564,12 @@ export async function createStudent(
   const plan = defaultPlan(student);
 
   try {
-    await setDoc(doc(firestore, 'students', id), {
+    await setDoc(doc(getDb(), 'students', id), {
       ...student,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-    await setDoc(doc(firestore, 'plans', id), {
+    await setDoc(doc(getDb(), 'plans', id), {
       ...plan,
       updatedAt: serverTimestamp(),
     });
@@ -452,7 +582,7 @@ export async function createStudent(
 export async function updateStudent(s: StudentProfile): Promise<void> {
   const path = `students/${s.id}`;
   try {
-    await updateDoc(doc(firestore, 'students', s.id), {
+    await updateDoc(doc(getDb(), 'students', s.id), {
       name: clip(s.name.trim(), 100),
       turma: clip(s.turma.trim(), 40),
       age: Math.min(18, Math.max(4, Number(s.age) || 8)),
@@ -472,23 +602,23 @@ export async function deleteStudent(id: string): Promise<void> {
   const path = `students/${id}`;
   try {
     const [sessionsSnap, resultsSnap, glossarySnap] = await Promise.all([
-      getDocs(query(collection(firestore, 'sessions'), where('studentId', '==', id))),
-      getDocs(query(collection(firestore, 'results'), where('studentId', '==', id))),
-      getDocs(query(collection(firestore, 'glossary'), where('studentId', '==', id))),
+      getDocs(query(collection(getDb(), 'sessions'), where('studentId', '==', id))),
+      getDocs(query(collection(getDb(), 'results'), where('studentId', '==', id))),
+      getDocs(query(collection(getDb(), 'glossary'), where('studentId', '==', id))),
     ]);
 
     const refs = [
-      doc(firestore, 'plans', id),
-      doc(firestore, 'assessments', id),
-      doc(firestore, 'reports', id),
+      doc(getDb(), 'plans', id),
+      doc(getDb(), 'assessments', id),
+      doc(getDb(), 'reports', id),
       ...sessionsSnap.docs.map((d) => d.ref),
       ...resultsSnap.docs.map((d) => d.ref),
       ...glossarySnap.docs.map((d) => d.ref),
-      doc(firestore, 'students', id),
+      doc(getDb(), 'students', id),
     ];
 
     for (let i = 0; i < refs.length; i += 400) {
-      const batch = writeBatch(firestore);
+      const batch = writeBatch(getDb());
       refs.slice(i, i + 400).forEach((r) => batch.delete(r));
       await batch.commit();
     }
@@ -527,7 +657,7 @@ export async function listPlans(studentIds?: string[]): Promise<IndividualPlan[]
 export async function getPlan(studentId: string): Promise<IndividualPlan | null> {
   const path = `plans/${studentId}`;
   try {
-    const snap = await getDoc(doc(firestore, 'plans', studentId));
+    const snap = await getDoc(doc(getDb(), 'plans', studentId));
     return snap.exists() ? docToPlan(snap.data()) : null;
   } catch (e) {
     handleFirestoreError(e, OperationType.GET, path);
@@ -536,7 +666,7 @@ export async function getPlan(studentId: string): Promise<IndividualPlan | null>
 
 export async function savePlan(p: IndividualPlan): Promise<void> {
   const path = `plans/${p.studentId}`;
-  const ref = doc(firestore, 'plans', p.studentId);
+  const ref = doc(getDb(), 'plans', p.studentId);
   const payload = {
     studentId: p.studentId,
     priorityCompetencies: p.priorityCompetencies.slice(0, 15),
@@ -568,7 +698,7 @@ export async function getAssessment(
 ): Promise<InitialAssessment | null> {
   const path = `assessments/${studentId}`;
   try {
-    const snap = await getDoc(doc(firestore, 'assessments', studentId));
+    const snap = await getDoc(doc(getDb(), 'assessments', studentId));
     if (!snap.exists()) return null;
     const d = snap.data();
     return {
@@ -584,7 +714,7 @@ export async function getAssessment(
 
 export async function saveAssessment(a: InitialAssessment): Promise<void> {
   const path = `assessments/${a.studentId}`;
-  const ref = doc(firestore, 'assessments', a.studentId);
+  const ref = doc(getDb(), 'assessments', a.studentId);
   const payload = {
     studentId: a.studentId,
     date: clip(a.date, 20),
@@ -610,7 +740,7 @@ export async function saveAssessment(a: InitialAssessment): Promise<void> {
 export async function listSessions(studentId: string): Promise<SessionRecord[]> {
   try {
     const q = query(
-      collection(firestore, 'sessions'),
+      collection(getDb(), 'sessions'),
       where('studentId', '==', studentId)
     );
     const snap = await getDocs(q);
@@ -652,7 +782,7 @@ export async function listSessions(studentId: string): Promise<SessionRecord[]> 
 export async function saveSession(s: SessionRecord): Promise<void> {
   const id = s.id ? sanitizeId(s.id) : uuid();
   const path = `sessions/${id}`;
-  const ref = doc(firestore, 'sessions', id);
+  const ref = doc(getDb(), 'sessions', id);
   const updatable = {
     date: clip(s.date, 20),
     activityIds: s.activityIds.slice(0, 100),
@@ -685,7 +815,7 @@ export async function saveSession(s: SessionRecord): Promise<void> {
 export async function deleteSession(id: string): Promise<void> {
   const path = `sessions/${id}`;
   try {
-    await deleteDoc(doc(firestore, 'sessions', id));
+    await deleteDoc(doc(getDb(), 'sessions', id));
   } catch (e) {
     handleFirestoreError(e, OperationType.DELETE, path);
   }
@@ -696,7 +826,7 @@ export async function deleteSession(id: string): Promise<void> {
 export async function getReport(studentId: string): Promise<FinalReport | null> {
   const path = `reports/${studentId}`;
   try {
-    const snap = await getDoc(doc(firestore, 'reports', studentId));
+    const snap = await getDoc(doc(getDb(), 'reports', studentId));
     if (!snap.exists()) return null;
     const d = snap.data();
     const updatedAt =
@@ -716,7 +846,7 @@ export async function getReport(studentId: string): Promise<FinalReport | null> 
 
 export async function saveReport(r: FinalReport): Promise<void> {
   const path = `reports/${r.studentId}`;
-  const ref = doc(firestore, 'reports', r.studentId);
+  const ref = doc(getDb(), 'reports', r.studentId);
   const payload = {
     studentId: r.studentId,
     strategies: clip(r.strategies, 3000),
@@ -798,7 +928,7 @@ export async function listActivities(
   opts: { includeHidden?: boolean } = {}
 ): Promise<PedagogicalActivity[]> {
   try {
-    const colRef = collection(firestore, 'activities');
+    const colRef = collection(getDb(), 'activities');
     const q = opts.includeHidden
       ? colRef
       : query(colRef, where('published', '==', true));
@@ -825,7 +955,7 @@ export async function saveActivity(a: PedagogicalActivity): Promise<void> {
   const path = `activities/${id}`;
   const payload = serializeActivity({ ...a, id });
   try {
-    await setDoc(doc(firestore, 'activities', id), payload);
+    await setDoc(doc(getDb(), 'activities', id), payload);
   } catch (e) {
     handleFirestoreError(e, OperationType.WRITE, path);
   }
@@ -837,7 +967,7 @@ export async function setActivityPublished(
 ): Promise<void> {
   const path = `activities/${id}`;
   try {
-    await updateDoc(doc(firestore, 'activities', id), {
+    await updateDoc(doc(getDb(), 'activities', id), {
       published: Boolean(published),
       updatedAt: serverTimestamp(),
     });
@@ -849,7 +979,7 @@ export async function setActivityPublished(
 export async function deleteActivity(id: string): Promise<void> {
   const path = `activities/${id}`;
   try {
-    await deleteDoc(doc(firestore, 'activities', id));
+    await deleteDoc(doc(getDb(), 'activities', id));
   } catch (e) {
     handleFirestoreError(e, OperationType.DELETE, path);
   }
@@ -863,11 +993,11 @@ export async function importMissingActivities(
   if (missing.length === 0) return 0;
   try {
     for (let i = 0; i < missing.length; i += 200) {
-      const batch = writeBatch(firestore);
+      const batch = writeBatch(getDb());
       for (const act of missing.slice(i, i + 200)) {
         const safeId = sanitizeId(act.id);
         batch.set(
-          doc(firestore, 'activities', safeId),
+          doc(getDb(), 'activities', safeId),
           serializeActivity({ ...act, id: safeId })
         );
       }
@@ -883,7 +1013,7 @@ export async function importMissingActivities(
 
 export async function listResults(studentId?: string): Promise<ActivityResult[]> {
   try {
-    const colRef = collection(firestore, 'results');
+    const colRef = collection(getDb(), 'results');
     const q = studentId
       ? query(colRef, where('studentId', '==', studentId))
       : colRef;
@@ -950,7 +1080,7 @@ export async function addResult(
   }
 
   try {
-    await setDoc(doc(firestore, 'results', id), payload);
+    await setDoc(doc(getDb(), 'results', id), payload);
     return saved;
   } catch (e) {
     handleFirestoreError(e, OperationType.CREATE, path);
@@ -960,10 +1090,10 @@ export async function addResult(
 export async function resetProgress(studentId: string): Promise<void> {
   try {
     const snap = await getDocs(
-      query(collection(firestore, 'results'), where('studentId', '==', studentId))
+      query(collection(getDb(), 'results'), where('studentId', '==', studentId))
     );
     for (let i = 0; i < snap.docs.length; i += 400) {
-      const batch = writeBatch(firestore);
+      const batch = writeBatch(getDb());
       snap.docs.slice(i, i + 400).forEach((d) => batch.delete(d.ref));
       await batch.commit();
     }
@@ -977,7 +1107,7 @@ export async function resetProgress(studentId: string): Promise<void> {
 export async function listGlossary(studentId: string): Promise<GlossaryEntry[]> {
   try {
     const q = query(
-      collection(firestore, 'glossary'),
+      collection(getDb(), 'glossary'),
       where('studentId', '==', studentId)
     );
     const snap = await getDocs(q);
@@ -1022,7 +1152,7 @@ export async function addGlossaryEntry(
     dateAdded,
   };
   try {
-    await setDoc(doc(firestore, 'glossary', id), {
+    await setDoc(doc(getDb(), 'glossary', id), {
       ...saved,
       createdAt: serverTimestamp(),
     });
@@ -1035,7 +1165,7 @@ export async function addGlossaryEntry(
 export async function deleteGlossaryEntry(id: string): Promise<void> {
   const path = `glossary/${id}`;
   try {
-    await deleteDoc(doc(firestore, 'glossary', id));
+    await deleteDoc(doc(getDb(), 'glossary', id));
   } catch (e) {
     handleFirestoreError(e, OperationType.DELETE, path);
   }
