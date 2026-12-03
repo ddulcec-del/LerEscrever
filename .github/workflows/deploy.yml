@@ -21,12 +21,19 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci
+          node-version: '22'
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
       # Type-checks and builds the static site into dist/ (relative paths,
-      # so it works under /ler-escrever-google-ai-studio/).
-      - run: npm run build
+      # so it works under /<repo>/ subpaths on GitHub Pages).
+      - name: Type-check and build
+        run: npm run build
+      - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
