@@ -10,8 +10,8 @@ function formatAuthError(err: unknown): string {
       ? `https://console.firebase.google.com/project/${db.projectId}/authentication/providers`
       : 'https://console.firebase.google.com/';
     return (
-      `O início de sessão com nome de utilizador e palavra-passe ainda não está ativo no Firebase. ` +
-      `Ative o fornecedor "E-mail/palavra-passe" na Consola do Firebase (${consoleUrl}).`
+      `Falta ativar o gestor de palavras-passe no Firebase. Na Consola do Firebase esse botão chama-se "E-mail/palavra-passe", ` +
+      `mas na plataforma continua a entrar apenas com nome de utilizador e palavra-passe, sem e-mails (${consoleUrl}).`
     );
   }
   if (
