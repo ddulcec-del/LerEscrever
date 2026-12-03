@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { Eye, EyeOff, Pencil, Plus, Trash2 } from 'lucide-react';
 import * as db from '../../lib/db';
 import type {
   InterventionFieldDefinition,
@@ -81,9 +81,11 @@ const ProfessorsManager: React.FC<{
   const [displayName, setDisplayName] = useState('');
   const [role, setRole] = useState<ProfessorRole>('teacher');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [active, setActive] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [createdNotice, setCreatedNotice] = useState<string | null>(null);
 
   const resetForm = () => {
     setEditing(null);
@@ -112,6 +114,7 @@ const ProfessorsManager: React.FC<{
     if (!displayName.trim()) return;
     setBusy(true);
     setError(null);
+    setCreatedNotice(null);
     try {
       if (editing) {
         await db.updateProfessor({
@@ -120,15 +123,19 @@ const ProfessorsManager: React.FC<{
           role,
           active,
         });
+        resetForm();
       } else {
-        await db.createProfessorAccount({
-          username: username.trim().toLowerCase(),
+        const created = await db.createProfessorAccount({
+          username,
           displayName: displayName.trim(),
           role,
           password,
         });
+        resetForm();
+        setCreatedNotice(
+          `Conta criada para ${created.displayName}: nome de utilizador "${created.username}".`
+        );
       }
-      resetForm();
       await onChanged();
     } catch (err) {
       setError(formatProfessorError(err));
@@ -191,7 +198,7 @@ const ProfessorsManager: React.FC<{
               hint={
                 editing
                   ? 'O nome de utilizador não pode ser alterado.'
-                  : 'Ex.: ana.silva (minúsculas, números, ., -, _)'
+                  : 'Ex.: ana.silva ou ana silva'
               }
             >
               <input
@@ -226,15 +233,31 @@ const ProfessorsManager: React.FC<{
             </Field>
             {!editing && (
               <Field label="Palavra-passe inicial" hint="Mínimo 8 caracteres.">
-                <input
-                  className="field"
-                  type="password"
-                  required
-                  minLength={8}
-                  autoComplete="new-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                />
+                <div className="relative flex items-center">
+                  <input
+                    className="field pr-10"
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    minLength={8}
+                    autoComplete="new-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label={
+                      showPassword ? 'Esconder palavra-passe' : 'Mostrar palavra-passe'
+                    }
+                    className="absolute right-2.5 p-1 text-ink-soft hover:text-ink"
+                  >
+                    {showPassword ? (
+                      <EyeOff className="w-4 h-4" />
+                    ) : (
+                      <Eye className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
               </Field>
             )}
           </div>
@@ -261,6 +284,12 @@ const ProfessorsManager: React.FC<{
       )}
 
       <ErrorText error={error} />
+
+      {createdNotice && (
+        <p className="border-l-4 border-good bg-good/10 px-4 py-2.5 text-sm font-semibold text-ink">
+          {createdNotice}
+        </p>
+      )}
 
       {professors.length === 0 ? (
         <p className="text-sm text-ink-soft">Ainda não há professores registados.</p>

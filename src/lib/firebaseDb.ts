@@ -87,8 +87,15 @@ const sanitizeId = (raw: string): string => {
   return cleaned || uuid();
 };
 
+const ADMIN_USERNAMES = new Set(['dulce.lopes', 'dulce']);
+
 export function normalizeUsername(raw: string): string {
-  return raw.trim().toLowerCase();
+  return raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, '.');
 }
 
 export function validateUsername(raw: string): string {
@@ -98,7 +105,7 @@ export function validateUsername(raw: string): string {
   }
   if (!/^[a-z0-9._-]+$/.test(u)) {
     throw new Error(
-      'O nome de utilizador só pode conter letras minúsculas, números, ponto (.), hífen (-) ou sublinhado (_).'
+      'O nome de utilizador só pode conter letras, números, espaços, ponto (.), hífen (-) ou sublinhado (_).'
     );
   }
   return u;
@@ -311,6 +318,30 @@ export async function bootstrapAdmin(input: {
   return s;
 }
 
+async function ensureInitialAdminDocs(
+  uid: string,
+  username: string,
+  displayName = 'Dulce Lopes'
+): Promise<void> {
+  const db = getDb();
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'system', 'authMeta'), {
+    initialized: true,
+    adminUid: uid,
+    createdAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'professors', uid), {
+    id: uid,
+    username,
+    displayName: clip(displayName, 100),
+    role: 'admin' as ProfessorRole,
+    active: true,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  await batch.commit();
+}
+
 export async function signInWithUsernamePassword(
   username: string,
   password: string
@@ -319,14 +350,78 @@ export async function signInWithUsernamePassword(
   if (!password) {
     throw new Error('Introduza a palavra-passe.');
   }
-  const cred = await signInWithEmailAndPassword(
-    getFbAuth(),
-    usernameToAuthEmail(cleanUsername),
-    password
-  );
-  const s = userToSession(cred.user);
-  if (!s) throw new Error('Falha ao iniciar sessão.');
-  return s;
+  const fbAuth = getFbAuth();
+  const db = getDb();
+  const authEmail = usernameToAuthEmail(cleanUsername);
+
+  try {
+    const cred = await signInWithEmailAndPassword(fbAuth, authEmail, password);
+    if (ADMIN_USERNAMES.has(cleanUsername)) {
+      const metaSnap = await getDoc(doc(db, 'system', 'authMeta'));
+      if (!metaSnap.exists()) {
+        try {
+          await ensureInitialAdminDocs(cred.user.uid, cleanUsername);
+        } catch (e) {
+          await fbSignOut(fbAuth).catch(() => {});
+          handleFirestoreError(e, OperationType.WRITE, `professors/${cred.user.uid}`);
+        }
+      }
+    }
+    const s = userToSession(cred.user);
+    if (!s) throw new Error('Falha ao iniciar sessão.');
+    return s;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const isAuthFailure =
+      msg.includes('auth/user-not-found') ||
+      msg.includes('auth/invalid-credential') ||
+      msg.includes('auth/wrong-password');
+    if (!isAuthFailure) {
+      throw err;
+    }
+
+    const metaSnap = await getDoc(doc(db, 'system', 'authMeta'));
+    if (metaSnap.exists()) {
+      throw err;
+    }
+
+    if (!ADMIN_USERNAMES.has(cleanUsername)) {
+      throw new Error(
+        'A conta de administradora ainda não foi ativada. A administradora (dulce lopes) deve iniciar sessão primeiro.'
+      );
+    }
+
+    if (password.length < 8) {
+      throw new Error('A palavra-passe deve ter pelo menos 8 caracteres.');
+    }
+
+    let cred;
+    try {
+      cred = await createUserWithEmailAndPassword(fbAuth, authEmail, password);
+    } catch (createErr) {
+      const createMsg =
+        createErr instanceof Error ? createErr.message : String(createErr);
+      if (createMsg.includes('auth/email-already-in-use')) {
+        throw new Error('Nome de utilizador ou palavra-passe incorretos.');
+      }
+      throw createErr;
+    }
+
+    try {
+      await ensureInitialAdminDocs(cred.user.uid, cleanUsername);
+    } catch (writeErr) {
+      await fbSignOut(fbAuth).catch(() => {});
+      handleFirestoreError(
+        writeErr,
+        OperationType.WRITE,
+        `professors/${cred.user.uid}`
+      );
+    }
+
+    const s = userToSession(cred.user);
+    if (!s) throw new Error('Falha ao iniciar sessão.');
+    return s;
+  }
 }
 
 export async function signInStudentWithUsernamePassword(

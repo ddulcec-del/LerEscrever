@@ -98,14 +98,21 @@ async function hashPassword(password: string, salt: string): Promise<string> {
     .join('');
 }
 
+const ADMIN_USERNAMES = new Set(['dulce.lopes', 'dulce']);
+
 function validateUsername(raw: string): string {
-  const u = raw.trim().toLowerCase();
+  const u = raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, '.');
   if (u.length < 2 || u.length > 64) {
     throw new Error('O nome de utilizador deve ter entre 2 e 64 caracteres.');
   }
   if (!/^[a-z0-9._-]+$/.test(u)) {
     throw new Error(
-      'O nome de utilizador só pode conter letras minúsculas, números, ponto (.), hífen (-) ou sublinhado (_).'
+      'O nome de utilizador só pode conter letras, números, espaços, ponto (.), hífen (-) ou sublinhado (_).'
     );
   }
   return u;
@@ -341,6 +348,21 @@ export async function signInWithUsernamePassword(
 ): Promise<Session> {
   const clean = validateUsername(username);
   const s = await db();
+  const hasAdmin = Boolean(
+    s.adminUid && (s.professors ?? []).some((p) => p.id === s.adminUid)
+  );
+  if (!hasAdmin) {
+    if (!ADMIN_USERNAMES.has(clean)) {
+      throw new Error(
+        'A conta de administradora ainda não foi ativada. A administradora (dulce lopes) deve iniciar sessão primeiro.'
+      );
+    }
+    return bootstrapAdmin({
+      username: clean,
+      displayName: 'Dulce Lopes',
+      password,
+    });
+  }
   const prof = (s.professors ?? []).find((p) => p.username === clean);
   if (!prof || !prof.active) {
     throw new Error('Nome de utilizador ou palavra-passe incorretos.');
