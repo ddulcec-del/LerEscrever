@@ -82,6 +82,7 @@ export interface StudentProfile {
   startDate: string;
   observations: string;
   active?: boolean;
+  assignedTeacherIds: string[];
 }
 
 export interface StudentCredentials {

@@ -157,6 +157,10 @@
         "active": {
           "type": "boolean"
         },
+        "assignedTeacherIds": {
+          "type": "array",
+          "description": "List of professor UIDs authorized to view and manage this student (max 30)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -166,7 +170,7 @@
           "format": "date-time"
         }
       },
-      "required": ["id", "username", "name", "turma", "age", "schoolYear", "profile", "customInterventionFields", "startDate", "observations", "active", "createdAt", "updatedAt"]
+      "required": ["id", "username", "name", "turma", "age", "schoolYear", "profile", "customInterventionFields", "startDate", "observations", "active", "assignedTeacherIds", "createdAt", "updatedAt"]
     },
     "IndividualPlan": {
       "title": "IndividualPlan",
@@ -286,6 +290,10 @@
           "type": "string",
           "maxLength": 1000
         },
+        "teacherIds": {
+          "type": "array",
+          "description": "Assigned professor UIDs mirrored from the student profile (max 30)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -295,7 +303,7 @@
           "format": "date-time"
         }
       },
-      "required": ["id", "studentId", "date", "activityIds", "otherActivities", "competencies", "summary", "supportLevel", "autonomyDegree", "teacherNotes", "nextPriorities", "createdAt", "updatedAt"]
+      "required": ["id", "studentId", "date", "activityIds", "otherActivities", "competencies", "summary", "supportLevel", "autonomyDegree", "teacherNotes", "nextPriorities", "teacherIds", "createdAt", "updatedAt"]
     },
     "FinalReport": {
       "title": "FinalReport",
@@ -455,12 +463,16 @@
           "type": "string",
           "maxLength": 2000
         },
+        "teacherIds": {
+          "type": "array",
+          "description": "Assigned professor UIDs mirrored from the student profile (max 30)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
         }
       },
-      "required": ["id", "studentId", "activityId", "activityTitle", "month", "competency", "difficultyLevel", "date", "attempts", "correctCount", "totalCount", "hintsUsed", "autonomyDegree", "createdAt"]
+      "required": ["id", "studentId", "activityId", "activityTitle", "month", "competency", "difficultyLevel", "date", "attempts", "correctCount", "totalCount", "hintsUsed", "autonomyDegree", "teacherIds", "createdAt"]
     },
     "GlossaryEntry": {
       "title": "GlossaryEntry",
@@ -494,12 +506,16 @@
           "type": "string",
           "maxLength": 20
         },
+        "teacherIds": {
+          "type": "array",
+          "description": "Assigned professor UIDs mirrored from the student profile (max 30)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
         }
       },
-      "required": ["id", "studentId", "word", "meaning", "example", "dateAdded", "createdAt"]
+      "required": ["id", "studentId", "word", "meaning", "example", "dateAdded", "teacherIds", "createdAt"]
     }
   },
   "firestore": {

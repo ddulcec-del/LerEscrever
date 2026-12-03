@@ -139,6 +139,7 @@ export const StudentDetail: React.FC<StudentDetailProps> = ({
         <ProfileTab
           student={student}
           interventionFields={data.interventionFields}
+          professors={data.professors}
           resultsCount={results.length}
           createdCredentials={createdCredentials}
           onDismissCredentials={onDismissCredentials}

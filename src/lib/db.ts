@@ -139,7 +139,10 @@ export const listStudents = (): Promise<StudentProfile[]> =>
   isFirebaseConfigured ? fb.listStudents() : local.listStudents();
 
 export const createStudent = (
-  s: Omit<StudentProfile, 'id' | 'username'> & { username?: string }
+  s: Omit<StudentProfile, 'id' | 'username' | 'assignedTeacherIds'> & {
+    username?: string;
+    assignedTeacherIds?: string[];
+  }
 ): Promise<CreatedStudentResult> =>
   isFirebaseConfigured ? fb.createStudent(s) : local.createStudent(s);
 

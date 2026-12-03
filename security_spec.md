@@ -12,12 +12,12 @@
    - Read-only auditors (`role == 'auditor'`) can read staff data but cannot write any document.
 2. **Data Isolation**:
    - `/professors` is readable ONLY by `isAdmin()` or the owner (`profId == request.auth.uid`). Public/unauthenticated users cannot read or list `/professors`.
-   - `/students` can only be listed by active staff (`isStaff()`), and each `/students/{uid}` document is readable only by `isStaff()` or that student (`request.auth.uid == studentId`).
-   - `/plans/{studentId}`, `/results`, and `/glossary` are restricted to `isStaff()` or the authenticated student owner (`studentId == request.auth.uid`).
-   - `/assessments`, `/sessions`, and `/reports` contain pedagogical/clinical notes and are accessible ONLY to active staff (`isStaff()`).
+   - `/students` can be listed/read in full ONLY by `isAdmin()` or `isAuditor()`. Teachers (`role == 'teacher'`) can ONLY get/list/update students where their UID is in `assignedTeacherIds`. Only `isAdmin()` can assign or change `assignedTeacherIds`. Each `/students/{uid}` document is also readable by that authenticated student (`request.auth.uid == studentId`).
+   - `/plans/{studentId}`, `/results`, and `/glossary` are restricted to `isAdminOrAuditor()`, assigned teachers (`request.auth.uid in assignedTeacherIds` / `teacherIds`), or the authenticated student owner (`studentId == request.auth.uid`).
+   - `/assessments`, `/sessions`, and `/reports` contain pedagogical/clinical notes and are accessible ONLY to `isAdminOrAuditor()` or assigned teachers for that student.
 3. **Referential & Schema Integrity**:
    - All document IDs match `^[a-zA-Z0-9_\-]+$` (max 128 chars).
-   - Every `/results` and `/glossary` creation must reference an existing `/students/{studentId}` document (`exists(...)`).
+   - Every `/results` and `/glossary` creation must reference an existing `/students/{studentId}` document (`exists(...)`) and match its `assignedTeacherIds` (`teacherIds`).
    - All server-managed timestamps (`createdAt`, `updatedAt`) must equal `request.time` on write, and `createdAt` is immutable on update.
    - All collections enforce strict `hasAll` and `hasOnly` key checks to block shadow/ghost fields.
 

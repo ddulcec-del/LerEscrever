@@ -43,14 +43,28 @@ service cloud.firestore {
       return hasProfDoc() && get(profPath()).data.role == 'admin';
     }
 
+    function isAuditor() {
+      return hasProfDoc() && get(profPath()).data.role == 'auditor';
+    }
+
+    function isAdminOrAuditor() {
+      return isAdmin() || isAuditor();
+    }
+
     function isTeacher() {
       return isAdmin()
         || (hasProfDoc() && get(profPath()).data.role == 'teacher');
     }
 
     function isStaff() {
+      return isTeacher() || isAuditor();
+    }
+
+    function isAssignedTeacherForStudent(studentId) {
       return isTeacher()
-        || (hasProfDoc() && get(profPath()).data.role == 'auditor');
+        && exists(/databases/$(database)/documents/students/$(studentId))
+        && ('assignedTeacherIds' in get(/databases/$(database)/documents/students/$(studentId)).data)
+        && (request.auth.uid in get(/databases/$(database)/documents/students/$(studentId)).data.assignedTeacherIds);
     }
 
     function isValidMonth(m) {
@@ -61,6 +75,12 @@ service cloud.firestore {
       return arr is list
         && arr.size() <= maxLen
         && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 200));
+    }
+
+    function isValidIdList(arr, maxLen) {
+      return arr is list
+        && arr.size() <= maxLen
+        && (arr.size() == 0 || (arr[0] is string && isValidId(arr[0])));
     }
 
     // ------------------------------------------------------------------
@@ -104,8 +124,8 @@ service cloud.firestore {
     }
 
     function isValidStudent(data, studentId) {
-      return data.keys().hasAll(['id', 'username', 'name', 'turma', 'age', 'schoolYear', 'profile', 'customInterventionFields', 'startDate', 'observations', 'active', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'username', 'name', 'turma', 'age', 'schoolYear', 'profile', 'customInterventionFields', 'startDate', 'observations', 'active', 'createdAt', 'updatedAt'])
+      return data.keys().hasAll(['id', 'username', 'name', 'turma', 'age', 'schoolYear', 'profile', 'customInterventionFields', 'startDate', 'observations', 'active', 'assignedTeacherIds', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'username', 'name', 'turma', 'age', 'schoolYear', 'profile', 'customInterventionFields', 'startDate', 'observations', 'active', 'assignedTeacherIds', 'createdAt', 'updatedAt'])
         && data.id is string && data.id == studentId && isValidId(data.id)
         && data.username is string && data.username.size() >= 2 && data.username.size() <= 64
         && data.username.matches('^[a-z0-9._\\-]+$')
@@ -118,6 +138,7 @@ service cloud.firestore {
         && data.startDate is string && data.startDate.size() <= 20
         && data.observations is string && data.observations.size() <= 2000
         && data.active is bool
+        && isValidIdList(data.assignedTeacherIds, 30)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -147,8 +168,8 @@ service cloud.firestore {
     }
 
     function isValidSession(data, sessionId) {
-      return data.keys().hasAll(['id', 'studentId', 'date', 'activityIds', 'otherActivities', 'competencies', 'summary', 'supportLevel', 'autonomyDegree', 'teacherNotes', 'nextPriorities', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'studentId', 'date', 'activityIds', 'otherActivities', 'competencies', 'summary', 'supportLevel', 'autonomyDegree', 'teacherNotes', 'nextPriorities', 'createdAt', 'updatedAt'])
+      return data.keys().hasAll(['id', 'studentId', 'date', 'activityIds', 'otherActivities', 'competencies', 'summary', 'supportLevel', 'autonomyDegree', 'teacherNotes', 'nextPriorities', 'teacherIds', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'studentId', 'date', 'activityIds', 'otherActivities', 'competencies', 'summary', 'supportLevel', 'autonomyDegree', 'teacherNotes', 'nextPriorities', 'teacherIds', 'createdAt', 'updatedAt'])
         && data.id is string && data.id == sessionId && isValidId(data.id)
         && data.studentId is string && isValidId(data.studentId)
         && data.date is string && data.date.size() <= 20
@@ -160,6 +181,7 @@ service cloud.firestore {
         && data.autonomyDegree in ['Inicial', 'Progressiva', 'Consolidada']
         && data.teacherNotes is string && data.teacherNotes.size() <= 2000
         && data.nextPriorities is string && data.nextPriorities.size() <= 1000
+        && isValidIdList(data.teacherIds, 30)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -199,8 +221,8 @@ service cloud.firestore {
     }
 
     function isValidResult(data, resultId) {
-      return data.keys().hasAll(['id', 'studentId', 'activityId', 'activityTitle', 'month', 'competency', 'difficultyLevel', 'date', 'attempts', 'correctCount', 'totalCount', 'hintsUsed', 'autonomyDegree', 'createdAt'])
-        && data.keys().hasOnly(['id', 'studentId', 'activityId', 'activityTitle', 'month', 'competency', 'difficultyLevel', 'date', 'attempts', 'correctCount', 'totalCount', 'hintsUsed', 'autonomyDegree', 'notes', 'createdAt'])
+      return data.keys().hasAll(['id', 'studentId', 'activityId', 'activityTitle', 'month', 'competency', 'difficultyLevel', 'date', 'attempts', 'correctCount', 'totalCount', 'hintsUsed', 'autonomyDegree', 'teacherIds', 'createdAt'])
+        && data.keys().hasOnly(['id', 'studentId', 'activityId', 'activityTitle', 'month', 'competency', 'difficultyLevel', 'date', 'attempts', 'correctCount', 'totalCount', 'hintsUsed', 'autonomyDegree', 'notes', 'teacherIds', 'createdAt'])
         && data.id is string && data.id == resultId && isValidId(data.id)
         && data.studentId is string && isValidId(data.studentId)
         && data.activityId is string && data.activityId.size() >= 1 && data.activityId.size() <= 128
@@ -215,18 +237,20 @@ service cloud.firestore {
         && data.hintsUsed is number && data.hintsUsed >= 0 && data.hintsUsed <= 500
         && data.autonomyDegree in ['Com apoio total', 'Com apoio parcial', 'Autónomo']
         && (!('notes' in data) || (data.notes is string && data.notes.size() <= 2000))
+        && isValidIdList(data.teacherIds, 30)
         && data.createdAt is timestamp;
     }
 
     function isValidGlossaryEntry(data, entryId) {
-      return data.keys().hasAll(['id', 'studentId', 'word', 'meaning', 'example', 'dateAdded', 'createdAt'])
-        && data.keys().hasOnly(['id', 'studentId', 'word', 'meaning', 'example', 'dateAdded', 'createdAt'])
+      return data.keys().hasAll(['id', 'studentId', 'word', 'meaning', 'example', 'dateAdded', 'teacherIds', 'createdAt'])
+        && data.keys().hasOnly(['id', 'studentId', 'word', 'meaning', 'example', 'dateAdded', 'teacherIds', 'createdAt'])
         && data.id is string && data.id == entryId && isValidId(data.id)
         && data.studentId is string && isValidId(data.studentId)
         && data.word is string && data.word.size() >= 1 && data.word.size() <= 100
         && data.meaning is string && data.meaning.size() <= 500
         && data.example is string && data.example.size() <= 500
         && data.dateAdded is string && data.dateAdded.size() <= 20
+        && isValidIdList(data.teacherIds, 30)
         && data.createdAt is timestamp;
     }
 
@@ -309,27 +333,45 @@ service cloud.firestore {
       allow delete: if isValidId(fieldId) && isAdmin();
     }
 
-    // Students: Teachers & Admin can create/update; ONLY Admin can delete!
+    // Students: Admin sees & assigns all; each Teacher sees/creates/updates ONLY their own assigned students; ONLY Admin can delete!
     match /students/{studentId} {
       allow get: if isValidId(studentId) && (
-        isStaff() ||
+        isAdminOrAuditor() ||
+        (isTeacher() && resource != null && ('assignedTeacherIds' in existing()) && request.auth.uid in existing().assignedTeacherIds) ||
         (isSignedIn() && request.auth.uid == studentId && resource != null && existing().active == true)
       );
-      allow list: if isStaff() && resource.data.active == true;
+      allow list: if isAdminOrAuditor() || (
+        isTeacher() && ('assignedTeacherIds' in resource.data) && request.auth.uid in resource.data.assignedTeacherIds
+      );
       allow create: if isValidId(studentId)
         && isValidStudent(incoming(), studentId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && isTeacher();
+        && (
+          isAdmin() ||
+          (
+            isTeacher()
+            && request.auth.uid in incoming().assignedTeacherIds
+            && incoming().assignedTeacherIds.size() == 1
+          )
+        );
       allow update: if isValidId(studentId)
         && isValidStudent(incoming(), studentId)
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && isTeacher()
         && incoming().username == existing().username
         && (
-          isAdmin() ||
-          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'turma', 'age', 'schoolYear', 'profile', 'customInterventionFields', 'startDate', 'observations', 'updatedAt'])
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'turma', 'age', 'schoolYear', 'profile', 'customInterventionFields', 'startDate', 'observations', 'assignedTeacherIds', 'updatedAt'])
+          ) ||
+          (
+            isTeacher()
+            && ('assignedTeacherIds' in existing())
+            && (request.auth.uid in existing().assignedTeacherIds)
+            && incoming().assignedTeacherIds == existing().assignedTeacherIds
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'turma', 'age', 'schoolYear', 'profile', 'customInterventionFields', 'startDate', 'observations', 'updatedAt'])
+          )
         );
       allow delete: if isValidId(studentId) && isAdmin();
     }
@@ -337,73 +379,92 @@ service cloud.firestore {
     // Individual Plans (1:1 keyed by studentId)
     match /plans/{studentId} {
       allow get: if isValidId(studentId) && (
-        isStaff() ||
+        isAdminOrAuditor() ||
+        isAssignedTeacherForStudent(studentId) ||
         (isSignedIn() && request.auth.uid == studentId)
       );
       allow list: if false;
       allow create: if isValidId(studentId)
         && isValidPlan(incoming(), studentId)
         && incoming().updatedAt == request.time
-        && isTeacher()
+        && (isAdmin() || isAssignedTeacherForStudent(studentId))
         && exists(/databases/$(database)/documents/students/$(studentId));
       allow update: if isValidId(studentId)
         && isValidPlan(incoming(), studentId)
         && incoming().updatedAt == request.time
-        && isTeacher()
+        && (isAdmin() || isAssignedTeacherForStudent(studentId))
         && incoming().diff(existing()).affectedKeys().hasOnly(['priorityCompetencies', 'difficultyLevel', 'activityIds', 'objectives', 'frequency', 'strategies', 'notes', 'updatedAt']);
       allow delete: if isValidId(studentId) && isAdmin();
     }
 
-    // Initial Assessments (Staff only, 1:1 keyed by studentId)
+    // Initial Assessments (Admin or assigned Teacher only, 1:1 keyed by studentId)
     match /assessments/{studentId} {
-      allow get: if isValidId(studentId) && isStaff();
+      allow get: if isValidId(studentId) && (isAdminOrAuditor() || isAssignedTeacherForStudent(studentId));
       allow list: if false;
       allow create: if isValidId(studentId)
         && isValidAssessment(incoming(), studentId)
         && incoming().updatedAt == request.time
-        && isTeacher()
+        && (isAdmin() || isAssignedTeacherForStudent(studentId))
         && exists(/databases/$(database)/documents/students/$(studentId));
       allow update: if isValidId(studentId)
         && isValidAssessment(incoming(), studentId)
         && incoming().updatedAt == request.time
-        && isTeacher()
+        && (isAdmin() || isAssignedTeacherForStudent(studentId))
         && incoming().diff(existing()).affectedKeys().hasOnly(['date', 'ratings', 'notes', 'updatedAt']);
       allow delete: if isValidId(studentId) && isAdmin();
     }
 
-    // Session Records (Staff only)
+    // Session Records (Admin or assigned Teacher only)
     match /sessions/{sessionId} {
-      allow get: if isValidId(sessionId) && isStaff();
-      allow list: if isStaff() && resource.data.studentId is string;
+      allow get: if isValidId(sessionId) && (
+        isAdminOrAuditor() ||
+        (isTeacher() && resource != null && ('teacherIds' in existing()) && request.auth.uid in existing().teacherIds)
+      );
+      allow list: if isAdminOrAuditor() || (
+        isTeacher() && ('teacherIds' in resource.data) && request.auth.uid in resource.data.teacherIds
+      );
       allow create: if isValidId(sessionId)
         && isValidSession(incoming(), sessionId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && isTeacher()
-        && exists(/databases/$(database)/documents/students/$(incoming().studentId));
+        && (isAdmin() || isAssignedTeacherForStudent(incoming().studentId))
+        && exists(/databases/$(database)/documents/students/$(incoming().studentId))
+        && incoming().teacherIds == get(/databases/$(database)/documents/students/$(incoming().studentId)).data.assignedTeacherIds;
       allow update: if isValidId(sessionId)
         && isValidSession(incoming(), sessionId)
         && incoming().createdAt == existing().createdAt
         && incoming().studentId == existing().studentId
         && incoming().updatedAt == request.time
-        && isTeacher()
-        && incoming().diff(existing()).affectedKeys().hasOnly(['date', 'activityIds', 'otherActivities', 'competencies', 'summary', 'supportLevel', 'autonomyDegree', 'teacherNotes', 'nextPriorities', 'updatedAt']);
-      allow delete: if isValidId(sessionId) && isTeacher();
+        && (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['date', 'activityIds', 'otherActivities', 'competencies', 'summary', 'supportLevel', 'autonomyDegree', 'teacherNotes', 'nextPriorities', 'teacherIds', 'updatedAt'])
+          ) ||
+          (
+            isAssignedTeacherForStudent(existing().studentId)
+            && incoming().teacherIds == existing().teacherIds
+            && incoming().diff(existing()).affectedKeys().hasOnly(['date', 'activityIds', 'otherActivities', 'competencies', 'summary', 'supportLevel', 'autonomyDegree', 'teacherNotes', 'nextPriorities', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(sessionId) && (
+        isAdmin() ||
+        (isTeacher() && resource != null && isAssignedTeacherForStudent(existing().studentId))
+      );
     }
 
-    // Final Reports (Staff only, 1:1 keyed by studentId)
+    // Final Reports (Admin or assigned Teacher only, 1:1 keyed by studentId)
     match /reports/{studentId} {
-      allow get: if isValidId(studentId) && isStaff();
+      allow get: if isValidId(studentId) && (isAdminOrAuditor() || isAssignedTeacherForStudent(studentId));
       allow list: if false;
       allow create: if isValidId(studentId)
         && isValidReport(incoming(), studentId)
         && incoming().updatedAt == request.time
-        && isTeacher()
+        && (isAdmin() || isAssignedTeacherForStudent(studentId))
         && exists(/databases/$(database)/documents/students/$(studentId));
       allow update: if isValidId(studentId)
         && isValidReport(incoming(), studentId)
         && incoming().updatedAt == request.time
-        && isTeacher()
+        && (isAdmin() || isAssignedTeacherForStudent(studentId))
         && incoming().diff(existing()).affectedKeys().hasOnly(['strategies', 'continuity', 'updatedAt']);
       allow delete: if isValidId(studentId) && isAdmin();
     }
@@ -424,44 +485,67 @@ service cloud.firestore {
       allow delete: if isValidId(activityId) && isTeacher();
     }
 
-    // Activity Results (Authenticated student creates own; Staff reads; Admin deletes)
+    // Activity Results (Authenticated student creates own; Admin or assigned Teacher reads; Admin updates teacherIds or deletes)
     match /results/{resultId} {
       allow get: if isValidId(resultId) && (
-        isStaff() ||
+        isAdminOrAuditor() ||
+        (isTeacher() && resource != null && ('teacherIds' in existing()) && request.auth.uid in existing().teacherIds) ||
         (isSignedIn() && resource != null && existing().studentId == request.auth.uid)
       );
-      allow list: if isStaff() || (
+      allow list: if isAdminOrAuditor() || (
+        isTeacher() && ('teacherIds' in resource.data) && request.auth.uid in resource.data.teacherIds
+      ) || (
         isSignedIn() && resource.data.studentId == request.auth.uid
       );
       allow create: if isValidId(resultId)
         && isValidResult(incoming(), resultId)
         && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/students/$(incoming().studentId))
+        && incoming().teacherIds == get(/databases/$(database)/documents/students/$(incoming().studentId)).data.assignedTeacherIds
         && (
-          isTeacher() ||
-          (isSignedIn() && incoming().studentId == request.auth.uid && exists(/databases/$(database)/documents/students/$(incoming().studentId)))
+          isAdmin() ||
+          isAssignedTeacherForStudent(incoming().studentId) ||
+          (isSignedIn() && incoming().studentId == request.auth.uid)
         );
-      allow update: if false;
+      allow update: if isValidId(resultId)
+        && isValidResult(incoming(), resultId)
+        && incoming().createdAt == existing().createdAt
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['teacherIds']);
       allow delete: if isValidId(resultId) && isAdmin();
     }
 
-    // Glossary Entries (Authenticated student creates own; Staff reads; Teachers/Admin delete)
+    // Glossary Entries (Authenticated student creates own; Admin or assigned Teacher reads/deletes; Admin updates teacherIds)
     match /glossary/{entryId} {
       allow get: if isValidId(entryId) && (
-        isStaff() ||
+        isAdminOrAuditor() ||
+        (isTeacher() && resource != null && ('teacherIds' in existing()) && request.auth.uid in existing().teacherIds) ||
         (isSignedIn() && resource != null && existing().studentId == request.auth.uid)
       );
-      allow list: if isStaff() || (
+      allow list: if isAdminOrAuditor() || (
+        isTeacher() && ('teacherIds' in resource.data) && request.auth.uid in resource.data.teacherIds
+      ) || (
         isSignedIn() && resource.data.studentId == request.auth.uid
       );
       allow create: if isValidId(entryId)
         && isValidGlossaryEntry(incoming(), entryId)
         && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/students/$(incoming().studentId))
+        && incoming().teacherIds == get(/databases/$(database)/documents/students/$(incoming().studentId)).data.assignedTeacherIds
         && (
-          isTeacher() ||
-          (isSignedIn() && incoming().studentId == request.auth.uid && exists(/databases/$(database)/documents/students/$(incoming().studentId)))
+          isAdmin() ||
+          isAssignedTeacherForStudent(incoming().studentId) ||
+          (isSignedIn() && incoming().studentId == request.auth.uid)
         );
-      allow update: if false;
-      allow delete: if isValidId(entryId) && isTeacher();
+      allow update: if isValidId(entryId)
+        && isValidGlossaryEntry(incoming(), entryId)
+        && incoming().createdAt == existing().createdAt
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['teacherIds']);
+      allow delete: if isValidId(entryId) && (
+        isAdmin() ||
+        (isTeacher() && resource != null && isAssignedTeacherForStudent(existing().studentId))
+      );
     }
   }
 }

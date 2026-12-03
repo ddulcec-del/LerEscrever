@@ -709,7 +709,40 @@ function docToStudent(id: string, data: DocumentData): StudentProfile {
     startDate: String(data.startDate ?? ''),
     observations: String(data.observations ?? ''),
     active: data.active !== false,
+    assignedTeacherIds: Array.isArray(data.assignedTeacherIds)
+      ? data.assignedTeacherIds.map(String)
+      : [],
   };
+}
+
+async function getCurrentActor(): Promise<
+  | { kind: 'anon' }
+  | { kind: 'student'; uid: string }
+  | { kind: 'staff'; uid: string; role: ProfessorRole }
+> {
+  const user = rawAuth?.currentUser;
+  if (!user) return { kind: 'anon' };
+  const email = user.email ?? '';
+  if (email.endsWith(`@${INTERNAL_STUDENT_AUTH_DOMAIN}`)) {
+    return { kind: 'student', uid: user.uid };
+  }
+  const prof = await getProfessor(user.uid);
+  if (!prof) return { kind: 'anon' };
+  return { kind: 'staff', uid: user.uid, role: prof.role };
+}
+
+function cleanTeacherIdList(ids?: string[]): string[] {
+  if (!Array.isArray(ids)) return [];
+  return Array.from(
+    new Set(ids.map((id) => sanitizeId(String(id))).filter(Boolean))
+  ).slice(0, 30);
+}
+
+async function getStudentTeacherIds(studentId: string): Promise<string[]> {
+  const snap = await getDoc(doc(getDb(), 'students', studentId));
+  if (!snap.exists()) return [];
+  const raw = snap.data().assignedTeacherIds;
+  return Array.isArray(raw) ? cleanTeacherIdList(raw.map(String)) : [];
 }
 
 export async function getStudent(studentId: string): Promise<StudentProfile | null> {
@@ -726,10 +759,17 @@ export async function getStudent(studentId: string): Promise<StudentProfile | nu
 
 export async function listStudents(): Promise<StudentProfile[]> {
   try {
-    const q = query(collection(getDb(), 'students'), where('active', '==', true));
+    const actor = await getCurrentActor();
+    if (actor.kind !== 'staff') return [];
+    const colRef = collection(getDb(), 'students');
+    const q =
+      actor.role === 'teacher'
+        ? query(colRef, where('assignedTeacherIds', 'array-contains', actor.uid))
+        : colRef;
     const snap = await getDocs(q);
     return snap.docs
       .map((d) => docToStudent(d.id, d.data()))
+      .filter((s) => s.active !== false)
       .sort((a, b) => a.name.localeCompare(b.name, 'pt'));
   } catch (e) {
     handleFirestoreError(e, OperationType.LIST, 'students');
@@ -745,8 +785,20 @@ export interface CreatedStudentResult {
 }
 
 export async function createStudent(
-  s: Omit<StudentProfile, 'id' | 'username'> & { username?: string }
+  s: Omit<StudentProfile, 'id' | 'username' | 'assignedTeacherIds'> & {
+    username?: string;
+    assignedTeacherIds?: string[];
+  }
 ): Promise<CreatedStudentResult> {
+  const actor = await getCurrentActor();
+  if (actor.kind !== 'staff' || (actor.role !== 'admin' && actor.role !== 'teacher')) {
+    throw new Error('Sem permissão para criar alunos.');
+  }
+  const assignedTeacherIds =
+    actor.role === 'teacher'
+      ? [actor.uid]
+      : cleanTeacherIdList(s.assignedTeacherIds);
+
   const existing = await listStudents();
   const taken = new Set(existing.map((st) => st.username).filter(Boolean));
   const baseUsername = s.username
@@ -791,6 +843,7 @@ export async function createStudent(
     startDate: clip(s.startDate, 20),
     observations: clip(s.observations, 2000),
     active: true,
+    assignedTeacherIds,
   };
   const plan = defaultPlan(student);
 
@@ -819,7 +872,11 @@ export async function createStudent(
 export async function updateStudent(s: StudentProfile): Promise<void> {
   const path = `students/${s.id}`;
   try {
-    await updateDoc(doc(getDb(), 'students', s.id), {
+    const actor = await getCurrentActor();
+    const isAdminActor = actor.kind === 'staff' && actor.role === 'admin';
+    const nextTeacherIds = cleanTeacherIdList(s.assignedTeacherIds);
+
+    const payload: Record<string, unknown> = {
       name: clip(s.name.trim(), 100),
       turma: clip(s.turma.trim(), 40),
       age: Math.min(18, Math.max(4, Number(s.age) || 8)),
@@ -829,7 +886,39 @@ export async function updateStudent(s: StudentProfile): Promise<void> {
       startDate: clip(s.startDate, 20),
       observations: clip(s.observations, 2000),
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (isAdminActor) {
+      payload.assignedTeacherIds = nextTeacherIds;
+    }
+
+    await updateDoc(doc(getDb(), 'students', s.id), payload);
+
+    if (isAdminActor) {
+      const [sessionsSnap, resultsSnap, glossarySnap] = await Promise.all([
+        getDocs(query(collection(getDb(), 'sessions'), where('studentId', '==', s.id))),
+        getDocs(query(collection(getDb(), 'results'), where('studentId', '==', s.id))),
+        getDocs(query(collection(getDb(), 'glossary'), where('studentId', '==', s.id))),
+      ]);
+      const updates: Array<{ ref: (typeof sessionsSnap.docs)[number]['ref']; data: Record<string, unknown> }> = [
+        ...sessionsSnap.docs.map((d) => ({
+          ref: d.ref,
+          data: { teacherIds: nextTeacherIds, updatedAt: serverTimestamp() },
+        })),
+        ...resultsSnap.docs.map((d) => ({
+          ref: d.ref,
+          data: { teacherIds: nextTeacherIds },
+        })),
+        ...glossarySnap.docs.map((d) => ({
+          ref: d.ref,
+          data: { teacherIds: nextTeacherIds },
+        })),
+      ];
+      for (let i = 0; i < updates.length; i += 400) {
+        const batch = writeBatch(getDb());
+        updates.slice(i, i + 400).forEach((u) => batch.update(u.ref, u.data));
+        await batch.commit();
+      }
+    }
   } catch (e) {
     handleFirestoreError(e, OperationType.UPDATE, path);
   }
@@ -976,12 +1065,16 @@ export async function saveAssessment(a: InitialAssessment): Promise<void> {
 
 export async function listSessions(studentId: string): Promise<SessionRecord[]> {
   try {
-    const q = query(
-      collection(getDb(), 'sessions'),
-      where('studentId', '==', studentId)
-    );
+    const actor = await getCurrentActor();
+    if (actor.kind !== 'staff') return [];
+    const colRef = collection(getDb(), 'sessions');
+    const q =
+      actor.role === 'teacher'
+        ? query(colRef, where('teacherIds', 'array-contains', actor.uid))
+        : query(colRef, where('studentId', '==', studentId));
     const snap = await getDocs(q);
     return snap.docs
+      .filter((d) => String(d.data().studentId ?? '') === studentId)
       .map((d) => {
         const data = d.data();
         const createdIso =
@@ -1037,10 +1130,12 @@ export async function saveSession(s: SessionRecord): Promise<void> {
     if (s.id) {
       await updateDoc(ref, updatable);
     } else {
+      const teacherIds = await getStudentTeacherIds(s.studentId);
       await setDoc(ref, {
         id,
         studentId: s.studentId,
         ...updatable,
+        teacherIds,
         createdAt: serverTimestamp(),
       });
     }
@@ -1250,12 +1345,20 @@ export async function importMissingActivities(
 
 export async function listResults(studentId?: string): Promise<ActivityResult[]> {
   try {
+    const actor = await getCurrentActor();
+    if (actor.kind === 'anon') return [];
     const colRef = collection(getDb(), 'results');
-    const q = studentId
-      ? query(colRef, where('studentId', '==', studentId))
-      : colRef;
+    const q =
+      actor.kind === 'student'
+        ? query(colRef, where('studentId', '==', actor.uid))
+        : actor.role === 'teacher'
+          ? query(colRef, where('teacherIds', 'array-contains', actor.uid))
+          : studentId
+            ? query(colRef, where('studentId', '==', studentId))
+            : colRef;
     const snap = await getDocs(q);
     return snap.docs
+      .filter((d) => !studentId || String(d.data().studentId ?? '') === studentId)
       .map((d) => {
         const data = d.data();
         const res: ActivityResult = {
@@ -1296,27 +1399,29 @@ export async function addResult(
     notes: r.notes ? clip(r.notes, 2000) : undefined,
   };
 
-  const payload: Record<string, unknown> = {
-    id,
-    studentId: saved.studentId,
-    activityId: clip(saved.activityId, 128),
-    activityTitle: saved.activityTitle,
-    month: saved.month,
-    competency: clip(saved.competency, 60),
-    difficultyLevel: saved.difficultyLevel,
-    date,
-    attempts: Math.min(500, Math.max(0, Number(saved.attempts) || 0)),
-    correctCount: Math.min(500, Math.max(0, Number(saved.correctCount) || 0)),
-    totalCount: Math.min(500, Math.max(0, Number(saved.totalCount) || 0)),
-    hintsUsed: Math.min(500, Math.max(0, Number(saved.hintsUsed) || 0)),
-    autonomyDegree: saved.autonomyDegree,
-    createdAt: serverTimestamp(),
-  };
-  if (saved.notes) {
-    payload.notes = saved.notes;
-  }
-
   try {
+    const teacherIds = await getStudentTeacherIds(saved.studentId);
+    const payload: Record<string, unknown> = {
+      id,
+      studentId: saved.studentId,
+      activityId: clip(saved.activityId, 128),
+      activityTitle: saved.activityTitle,
+      month: saved.month,
+      competency: clip(saved.competency, 60),
+      difficultyLevel: saved.difficultyLevel,
+      date,
+      attempts: Math.min(500, Math.max(0, Number(saved.attempts) || 0)),
+      correctCount: Math.min(500, Math.max(0, Number(saved.correctCount) || 0)),
+      totalCount: Math.min(500, Math.max(0, Number(saved.totalCount) || 0)),
+      hintsUsed: Math.min(500, Math.max(0, Number(saved.hintsUsed) || 0)),
+      autonomyDegree: saved.autonomyDegree,
+      teacherIds,
+      createdAt: serverTimestamp(),
+    };
+    if (saved.notes) {
+      payload.notes = saved.notes;
+    }
+
     await setDoc(doc(getDb(), 'results', id), payload);
     return saved;
   } catch (e) {
@@ -1343,12 +1448,18 @@ export async function resetProgress(studentId: string): Promise<void> {
 
 export async function listGlossary(studentId: string): Promise<GlossaryEntry[]> {
   try {
-    const q = query(
-      collection(getDb(), 'glossary'),
-      where('studentId', '==', studentId)
-    );
+    const actor = await getCurrentActor();
+    if (actor.kind === 'anon') return [];
+    const colRef = collection(getDb(), 'glossary');
+    const q =
+      actor.kind === 'student'
+        ? query(colRef, where('studentId', '==', actor.uid))
+        : actor.role === 'teacher'
+          ? query(colRef, where('teacherIds', 'array-contains', actor.uid))
+          : query(colRef, where('studentId', '==', studentId));
     const snap = await getDocs(q);
     return snap.docs
+      .filter((d) => String(d.data().studentId ?? '') === studentId)
       .map((d) => {
         const data = d.data();
         const createdIso =
@@ -1389,8 +1500,10 @@ export async function addGlossaryEntry(
     dateAdded,
   };
   try {
+    const teacherIds = await getStudentTeacherIds(e.studentId);
     await setDoc(doc(getDb(), 'glossary', id), {
       ...saved,
+      teacherIds,
       createdAt: serverTimestamp(),
     });
     return saved;

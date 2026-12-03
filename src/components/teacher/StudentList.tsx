@@ -5,13 +5,14 @@ import * as db from '../../lib/db';
 import type {
   InterventionFieldDefinition,
   InterventionProfile,
+  Professor,
   SchoolYear,
   StudentCredentials,
 } from '../../types/pedagogical';
 import { computePoints, formatDate, todayLocal } from '../../utils/progress';
 import { CustomInterventionFields } from './CustomInterventionFields';
 import type { TeacherData } from './TeacherArea';
-import { useCanEdit } from './access';
+import { useCanEdit, useIsAdmin } from './access';
 import { Card, ErrorText, Field, errorMessage } from './ui';
 
 export const SCHOOL_YEARS: SchoolYear[] = ['1.º ano', '2.º ano', '3.º ano', '4.º ano'];
@@ -39,6 +40,7 @@ export const StudentList: React.FC<StudentListProps> = ({
   onCreated,
 }) => {
   const canEdit = useCanEdit();
+  const isAdmin = useIsAdmin();
   const [showForm, setShowForm] = useState(canEdit && data.students.length === 0);
 
   return (
@@ -46,9 +48,11 @@ export const StudentList: React.FC<StudentListProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-ink-soft">
           {data.students.length === 0
-            ? canEdit
+            ? isAdmin
               ? 'Ainda não há alunos. Crie o primeiro perfil.'
-              : 'Ainda não há alunos.'
+              : canEdit
+                ? 'Ainda não tem alunos associados. Crie um aluno ou peça à administradora para associar alunos à sua conta.'
+                : 'Ainda não há alunos.'
             : `${data.students.length} aluno(s). Abra um aluno para ver a ficha, o plano, os sumários e o progresso.`}
         </p>
         {canEdit && !showForm && (
@@ -62,6 +66,8 @@ export const StudentList: React.FC<StudentListProps> = ({
       {showForm && (
         <NewStudentForm
           interventionFields={data.interventionFields}
+          professors={data.professors}
+          isAdmin={isAdmin}
           onCancel={data.students.length > 0 ? () => setShowForm(false) : undefined}
           onCreated={(id, credentials) => {
             setShowForm(false);
@@ -75,6 +81,11 @@ export const StudentList: React.FC<StudentListProps> = ({
           const results = data.results.filter((r) => r.studentId === s.id);
           const plan = data.plans.find((p) => p.studentId === s.id);
           const last = results[0];
+          const assignedNames = isAdmin
+            ? (s.assignedTeacherIds ?? [])
+                .map((pid) => data.professors.find((p) => p.id === pid)?.displayName)
+                .filter((n): n is string => Boolean(n))
+            : [];
           return (
             <li key={s.id}>
               <button
@@ -102,6 +113,13 @@ export const StudentList: React.FC<StudentListProps> = ({
                   {INTERVENTION_PROFILES[s.profile].shortTitle} · Nível{' '}
                   {plan?.difficultyLevel ?? 1}
                 </div>
+                {isAdmin && (
+                  <p className="text-xs text-ink-soft">
+                    {assignedNames.length > 0
+                      ? `Professores: ${assignedNames.join(', ')}`
+                      : 'Sem professor associado'}
+                  </p>
+                )}
                 <dl className="grid grid-cols-3 gap-2 text-sm">
                   <div>
                     <dt className="text-ink-soft">Atividades</dt>
@@ -140,9 +158,11 @@ export const StudentList: React.FC<StudentListProps> = ({
 
 const NewStudentForm: React.FC<{
   interventionFields: InterventionFieldDefinition[];
+  professors: Professor[];
+  isAdmin: boolean;
   onCancel?: () => void;
   onCreated: (id: string, credentials: StudentCredentials) => void;
-}> = ({ interventionFields, onCancel, onCreated }) => {
+}> = ({ interventionFields, professors, isAdmin, onCancel, onCreated }) => {
   const [name, setName] = useState('');
   const [username, setUsername] = useState('');
   const [turma, setTurma] = useState('');
@@ -150,8 +170,19 @@ const NewStudentForm: React.FC<{
   const [schoolYear, setSchoolYear] = useState<SchoolYear>('2.º ano');
   const [profile, setProfile] = useState<InterventionProfile>('perfil3');
   const [customFields, setCustomFields] = useState<Record<string, string | boolean>>({});
+  const [assignedTeacherIds, setAssignedTeacherIds] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const assignableProfessors = professors.filter(
+    (p) => p.active && p.role !== 'auditor'
+  );
+
+  const toggleTeacher = (id: string) => {
+    setAssignedTeacherIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -167,6 +198,7 @@ const NewStudentForm: React.FC<{
         schoolYear,
         profile,
         customInterventionFields: customFields,
+        assignedTeacherIds: isAdmin ? assignedTeacherIds : undefined,
         startDate: todayLocal(),
         observations: '',
       });
@@ -253,6 +285,47 @@ const NewStudentForm: React.FC<{
           values={customFields}
           onChange={setCustomFields}
         />
+
+        {isAdmin ? (
+          <div className="space-y-2 border border-edge rounded-[2px] bg-paper/60 p-4">
+            <span className="label-print block">Associar a professor(es)</span>
+            <p className="text-xs text-ink-soft">
+              Escolha um ou mais professores que poderão ver e acompanhar este aluno.
+            </p>
+            {assignableProfessors.length === 0 ? (
+              <p className="text-xs text-ink-soft">
+                Ainda não existem outros professores ativos. Pode associar mais tarde na ficha do aluno.
+              </p>
+            ) : (
+              <div className="flex flex-wrap gap-3 pt-1">
+                {assignableProfessors.map((p) => {
+                  const checked = assignedTeacherIds.includes(p.id);
+                  return (
+                    <label
+                      key={p.id}
+                      className="inline-flex items-center gap-2 text-sm border border-edge rounded-[2px] bg-sheet px-3 py-1.5 cursor-pointer"
+                    >
+                      <input
+                        type="checkbox"
+                        className="w-4 h-4 accent-[#2b37b3]"
+                        checked={checked}
+                        onChange={() => toggleTeacher(p.id)}
+                      />
+                      <span>
+                        {p.displayName}{' '}
+                        <span className="text-xs text-ink-soft">(@{p.username})</span>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : (
+          <p className="text-xs text-ink-soft">
+            Este aluno ficará automaticamente associado à sua conta de professor(a).
+          </p>
+        )}
 
         <div className="flex flex-wrap items-center gap-3">
           <button type="submit" className="btn btn-pen btn-sm" disabled={busy}>

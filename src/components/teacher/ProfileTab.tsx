@@ -5,6 +5,7 @@ import * as db from '../../lib/db';
 import type {
   InterventionFieldDefinition,
   InterventionProfile,
+  Professor,
   SchoolYear,
   StudentCredentials,
   StudentProfile,
@@ -17,6 +18,7 @@ import { Card, ErrorText, Field, errorMessage, useSaver } from './ui';
 interface ProfileTabProps {
   student: StudentProfile;
   interventionFields: InterventionFieldDefinition[];
+  professors: Professor[];
   resultsCount: number;
   createdCredentials?: StudentCredentials;
   onDismissCredentials?: () => void;
@@ -29,6 +31,7 @@ interface ProfileTabProps {
 export const ProfileTab: React.FC<ProfileTabProps> = ({
   student,
   interventionFields,
+  professors,
   resultsCount,
   createdCredentials,
   onDismissCredentials,
@@ -42,10 +45,23 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
     ...student,
     turma: student.turma ?? '',
     customInterventionFields: student.customInterventionFields ?? {},
+    assignedTeacherIds: student.assignedTeacherIds ?? [],
   });
   const saver = useSaver();
   const set = <K extends keyof StudentProfile>(k: K, v: StudentProfile[K]) =>
     setDraft((d) => ({ ...d, [k]: v }));
+
+  const assignableProfessors = professors.filter(
+    (p) => p.active && p.role !== 'auditor'
+  );
+
+  const toggleTeacher = (id: string) => {
+    const current = draft.assignedTeacherIds ?? [];
+    set(
+      'assignedTeacherIds',
+      current.includes(id) ? current.filter((x) => x !== id) : [...current, id]
+    );
+  };
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -242,6 +258,43 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
                 onChange={(e) => set('observations', e.target.value)}
               />
             </Field>
+
+            {isAdmin && (
+              <div className="space-y-2 border border-edge rounded-[2px] bg-paper/60 p-4">
+                <span className="label-print block">Professores associados</span>
+                <p className="text-xs text-ink-soft">
+                  Apenas os professores selecionados (além da administradora) podem ver e acompanhar este aluno.
+                </p>
+                {assignableProfessors.length === 0 ? (
+                  <p className="text-xs text-ink-soft">
+                    Ainda não existem outros professores ativos.
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-3 pt-1">
+                    {assignableProfessors.map((p) => {
+                      const checked = (draft.assignedTeacherIds ?? []).includes(p.id);
+                      return (
+                        <label
+                          key={p.id}
+                          className="inline-flex items-center gap-2 text-sm border border-edge rounded-[2px] bg-sheet px-3 py-1.5 cursor-pointer"
+                        >
+                          <input
+                            type="checkbox"
+                            className="w-4 h-4 accent-[#2b37b3]"
+                            checked={checked}
+                            onChange={() => toggleTeacher(p.id)}
+                          />
+                          <span>
+                            {p.displayName}{' '}
+                            <span className="text-xs text-ink-soft">(@{p.username})</span>
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </ReadOnlyFields>
           <EditOnly>
             <div className="flex flex-wrap items-center gap-3">

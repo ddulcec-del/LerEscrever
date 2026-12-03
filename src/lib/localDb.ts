@@ -568,6 +568,17 @@ export async function deleteInterventionField(id: string): Promise<void> {
 
 // -------------------------------------------------------------- students
 
+async function isAllowedForStudent(studentId: string): Promise<boolean> {
+  const id = currentUserId();
+  if (!id) return false;
+  if (id === studentId) return true;
+  const prof = await currentProfessor();
+  if (!prof) return false;
+  if (prof.role === 'admin' || prof.role === 'auditor') return true;
+  const st = (await db()).students.find((s) => s.id === studentId);
+  return Boolean(st && (st.assignedTeacherIds ?? []).includes(prof.id));
+}
+
 export async function getStudent(studentId: string): Promise<StudentProfile | null> {
   const st = (await db()).students.find(
     (s) => s.id === studentId && s.active !== false
@@ -576,14 +587,26 @@ export async function getStudent(studentId: string): Promise<StudentProfile | nu
 }
 
 export async function listStudents(): Promise<StudentProfile[]> {
-  return clone((await db()).students).sort((a, b) =>
-    a.name.localeCompare(b.name, 'pt')
-  );
+  const prof = await currentProfessor();
+  if (!prof) return [];
+  const all = (await db()).students;
+  const visible =
+    prof.role === 'teacher'
+      ? all.filter((s) => (s.assignedTeacherIds ?? []).includes(prof.id))
+      : all;
+  return clone(visible).sort((a, b) => a.name.localeCompare(b.name, 'pt'));
 }
 
 export async function createStudent(
-  s: Omit<StudentProfile, 'id' | 'username'> & { username?: string }
+  s: Omit<StudentProfile, 'id' | 'username' | 'assignedTeacherIds'> & {
+    username?: string;
+    assignedTeacherIds?: string[];
+  }
 ): Promise<{ student: StudentProfile; credentials: { username: string; password: string } }> {
+  const prof = await currentProfessor();
+  if (!prof || (prof.role !== 'admin' && prof.role !== 'teacher')) {
+    throw new Error('Sem permissão para criar alunos.');
+  }
   const store = await db();
   const taken = new Set(store.students.map((st) => st.username).filter(Boolean));
   const username = s.username
@@ -593,8 +616,18 @@ export async function createStudent(
   const id = uuid();
   const salt = uuid();
   const passwordHash = await hashPassword(password, salt);
+  const assignedTeacherIds =
+    prof.role === 'teacher'
+      ? [prof.id]
+      : Array.from(new Set(s.assignedTeacherIds ?? []));
 
-  const student: StudentProfile = { ...s, id, username, active: true };
+  const student: StudentProfile = {
+    ...s,
+    id,
+    username,
+    active: true,
+    assignedTeacherIds,
+  };
   await update((d) => {
     d.students.push(student);
     d.plans.push(defaultPlan(student));
@@ -610,8 +643,24 @@ export async function createStudent(
 }
 
 export async function updateStudent(s: StudentProfile) {
+  const prof = await currentProfessor();
+  if (!prof || (prof.role !== 'admin' && prof.role !== 'teacher')) {
+    throw new Error('Sem permissão para alterar.');
+  }
   await update((d) => {
-    d.students = d.students.map((x) => (x.id === s.id ? clone(s) : x));
+    d.students = d.students.map((x) => {
+      if (x.id !== s.id) return x;
+      if (prof.role === 'teacher' && !(x.assignedTeacherIds ?? []).includes(prof.id)) {
+        throw new Error('Sem permissão para alterar este aluno.');
+      }
+      return {
+        ...clone(s),
+        assignedTeacherIds:
+          prof.role === 'admin'
+            ? Array.from(new Set(s.assignedTeacherIds ?? []))
+            : x.assignedTeacherIds ?? [],
+      };
+    });
   });
 }
 
@@ -633,13 +682,15 @@ export async function deleteStudent(id: string) {
 // ----------------------------------------------------------------- plans
 
 export async function listPlans(studentIds?: string[]): Promise<IndividualPlan[]> {
+  const visibleIds = new Set(
+    studentIds ?? (await listStudents()).map((s) => s.id)
+  );
   const plans = (await db()).plans;
-  if (!studentIds) return clone(plans);
-  const set = new Set(studentIds);
-  return clone(plans.filter((p) => set.has(p.studentId)));
+  return clone(plans.filter((p) => visibleIds.has(p.studentId)));
 }
 
 export async function getPlan(studentId: string): Promise<IndividualPlan | null> {
+  if (!(await isAllowedForStudent(studentId))) return null;
   const p = (await db()).plans.find((x) => x.studentId === studentId);
   return p ? clone(p) : null;
 }
@@ -655,6 +706,7 @@ export async function savePlan(p: IndividualPlan) {
 export async function getAssessment(
   studentId: string
 ): Promise<InitialAssessment | null> {
+  if (!(await isAllowedForStudent(studentId))) return null;
   const a = (await db()).assessments.find((x) => x.studentId === studentId);
   return a ? clone(a) : null;
 }
@@ -671,6 +723,7 @@ export async function saveAssessment(a: InitialAssessment) {
 // -------------------------------------------------------------- sessions
 
 export async function listSessions(studentId: string): Promise<SessionRecord[]> {
+  if (!(await isAllowedForStudent(studentId))) return [];
   return clone(
     (await db()).sessions
       .filter((s) => s.studentId === studentId)
@@ -702,6 +755,7 @@ export async function deleteSession(id: string) {
 // --------------------------------------------------------------- reports
 
 export async function getReport(studentId: string): Promise<FinalReport | null> {
+  if (!(await isAllowedForStudent(studentId))) return null;
   const r = (await db()).reports.find((x) => x.studentId === studentId);
   return r ? clone(r) : null;
 }
@@ -760,9 +814,28 @@ export async function importMissingActivities(existingIds: string[]): Promise<nu
 // --------------------------------------------------------------- results
 
 export async function listResults(studentId?: string): Promise<ActivityResult[]> {
+  const store = await db();
+  const prof = await currentProfessor();
+  let allowedIds: Set<string> | null = null;
+  if (prof) {
+    if (prof.role === 'teacher') {
+      allowedIds = new Set(
+        store.students
+          .filter((s) => (s.assignedTeacherIds ?? []).includes(prof.id))
+          .map((s) => s.id)
+      );
+    }
+  } else {
+    const uid = currentUserId();
+    allowedIds = uid ? new Set([uid]) : new Set();
+  }
   return clone(
-    (await db()).results
-      .filter((r) => !studentId || r.studentId === studentId)
+    store.results
+      .filter(
+        (r) =>
+          (!studentId || r.studentId === studentId) &&
+          (!allowedIds || allowedIds.has(r.studentId))
+      )
       .sort((a, b) => b.date.localeCompare(a.date))
   );
 }
@@ -786,6 +859,7 @@ export async function resetProgress(studentId: string) {
 // -------------------------------------------------------------- glossary
 
 export async function listGlossary(studentId: string): Promise<GlossaryEntry[]> {
+  if (!(await isAllowedForStudent(studentId))) return [];
   return clone(
     (await db()).glossary
       .filter((g) => g.studentId === studentId)
