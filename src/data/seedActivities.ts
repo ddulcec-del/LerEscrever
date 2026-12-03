@@ -1,7 +1,7 @@
 /**
  * The activities that ship with the app. They are only used to fill an empty
  * store on first load and to recover deleted ones ("Recuperar exercícios" in
- * the teacher area); the app then reads activities from lib/localDb.ts.
+ * the teacher area); the app then reads activities from lib/firebaseDb.ts.
  */
 import { PedagogicalActivity } from '../types/pedagogical';
 import { EXTRA_PEDAGOGICAL_ACTIVITIES } from './extraActivities';

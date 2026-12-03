@@ -29,18 +29,32 @@ jobs:
           else
             npm install
           fi
-      # Optional: if FIREBASE_APPLET_CONFIG secret is set in GitHub Actions,
-      # materialize firebase-applet-config.json before building.
-      - name: Configure Firebase (if secret is set)
+      # Ensure Firebase config is present either in the repository
+      # (firebase-applet-config.json) or via GitHub Actions secrets/vars.
+      - name: Configure Firebase
         env:
           FIREBASE_APPLET_CONFIG: ${{ secrets.FIREBASE_APPLET_CONFIG }}
+          VITE_FIREBASE_CONFIG: ${{ secrets.VITE_FIREBASE_CONFIG || vars.VITE_FIREBASE_CONFIG }}
+          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY || vars.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID || vars.VITE_FIREBASE_PROJECT_ID }}
         run: |
           if [ -n "$FIREBASE_APPLET_CONFIG" ]; then
             printf '%s' "$FIREBASE_APPLET_CONFIG" > firebase-applet-config.json
           fi
+          if [ ! -f firebase-applet-config.json ] && [ -z "$VITE_FIREBASE_CONFIG" ] && { [ -z "$VITE_FIREBASE_API_KEY" ] || [ -z "$VITE_FIREBASE_PROJECT_ID" ]; }; then
+            echo "Erro: firebase-applet-config.json ou os segredos VITE_FIREBASE_* / FIREBASE_APPLET_CONFIG não estão configurados."
+            exit 1
+          fi
       # Type-checks and builds the static site into dist/ (relative paths,
       # so it works under /<repo>/ subpaths on GitHub Pages).
       - name: Type-check and build
+        env:
+          VITE_FIREBASE_CONFIG: ${{ secrets.VITE_FIREBASE_CONFIG || vars.VITE_FIREBASE_CONFIG }}
+          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY || vars.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN || vars.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID || vars.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID || vars.VITE_FIREBASE_APP_ID }}
+          VITE_FIREBASE_DATABASE_ID: ${{ secrets.VITE_FIREBASE_DATABASE_ID || vars.VITE_FIREBASE_DATABASE_ID }}
         run: npm run build
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

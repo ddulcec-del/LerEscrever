@@ -77,7 +77,17 @@ export const ProfilePicker: React.FC<ProfilePickerProps> = ({
         </h2>
       </div>
 
-      {loading ? (
+      {!db.isFirebaseConfigured ? (
+        <div className="sketch p-5 sm:p-6">
+          <p
+            role="alert"
+            className="text-sm font-semibold text-mark bg-eraser/20 border-2 border-dashed border-ink/50 rounded-[3px] px-3 py-2"
+          >
+            A ligação à base de dados na nuvem (Firebase) não está configurada
+            nesta publicação.
+          </p>
+        </div>
+      ) : loading ? (
         <p className="hand text-3xl text-ink-soft">A carregar…</p>
       ) : (
         <form onSubmit={handleSubmit} className="sketch p-5 sm:p-6 space-y-4">

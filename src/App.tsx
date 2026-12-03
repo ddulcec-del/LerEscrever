@@ -30,7 +30,7 @@ import { monthName } from './utils/months';
 import { computeMedals, computePoints } from './utils/progress';
 
 // Per-device accessibility preferences; student and staff sessions are
-// managed by Firebase Auth (or localDb session in offline mode).
+// managed exclusively in the cloud by Firebase Auth.
 const STORAGE_KEYS = {
   ACCESSIBILITY: 'leb_accessibility_v1',
 };
@@ -108,6 +108,13 @@ export default function App() {
   const activeStudentId = activeStudent?.id ?? null;
 
   const loadShared = useCallback(async () => {
+    if (!db.isFirebaseConfigured) {
+      setNotice(
+        'A ligação à base de dados na nuvem (Firebase) não está configurada nesta publicação.'
+      );
+      setLoading(false);
+      return;
+    }
     try {
       const a = await db.listActivities();
       setActivities(a);

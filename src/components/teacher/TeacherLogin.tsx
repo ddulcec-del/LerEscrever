@@ -67,10 +67,11 @@ export const TeacherLogin: React.FC<{ studentNotice?: string }> = ({
         </p>
       )}
 
-      {db.isDemoMode && (
-        <p className="border-l-4 border-pencil bg-pencil/20 px-4 py-2.5 text-sm text-ink">
-          <strong>Modo local:</strong> este build não tem configuração Firebase.
-          Os utilizadores e dados ficam guardados apenas neste navegador.
+      {!db.isFirebaseConfigured && (
+        <p className="border-l-4 border-mark bg-eraser/25 px-4 py-2.5 text-sm text-ink">
+          <strong>Configuração Firebase em falta:</strong> esta publicação não
+          inclui as credenciais Firebase necessárias para aceder à base de dados
+          na nuvem.
         </p>
       )}
 
@@ -86,6 +87,7 @@ export const TeacherLogin: React.FC<{ studentNotice?: string }> = ({
             className="field"
             required
             autoFocus
+            disabled={!db.isFirebaseConfigured}
             autoComplete="username"
             autoCapitalize="none"
             autoCorrect="off"
@@ -102,12 +104,14 @@ export const TeacherLogin: React.FC<{ studentNotice?: string }> = ({
               className="field pr-10"
               type={showPassword ? 'text' : 'password'}
               required
+              disabled={!db.isFirebaseConfigured}
               autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
             />
             <button
               type="button"
+              disabled={!db.isFirebaseConfigured}
               onClick={() => setShowPassword((v) => !v)}
               aria-label={
                 showPassword ? 'Esconder palavra-passe' : 'Mostrar palavra-passe'
@@ -125,7 +129,11 @@ export const TeacherLogin: React.FC<{ studentNotice?: string }> = ({
 
         <ErrorText error={error} />
 
-        <button type="submit" className="btn btn-pen" disabled={busy}>
+        <button
+          type="submit"
+          className="btn btn-pen"
+          disabled={busy || !db.isFirebaseConfigured}
+        >
           <LogIn className="w-4 h-4" />
           {busy ? 'A entrar…' : 'Entrar'}
         </button>
